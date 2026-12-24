@@ -16,8 +16,8 @@ avoided almost entirely by using MIDI.
 
 | Piece | Difficulty | Approach |
 | --- | --- | --- |
-| Render notation + cursor | Solved | VexFlow (generated drills) / OpenSheetMusicDisplay (MusicXML) |
-| Recognize played notes | **Risk area** | Web MIDI first (exact); microphone as fallback |
+| Render notation + cursor | Main build cost in a native app | Custom Swift renderer for a MusicXML subset + generated drills |
+| Recognize played notes | **Risk area** | CoreMIDI first (exact); microphone as fallback |
 | Judge & advance | Straightforward | Compare detected events against score events with tolerances |
 | Curriculum content | Time, not risk | Author drills; use public-domain repertoire |
 
@@ -26,8 +26,8 @@ avoided almost entirely by using MIDI.
 - **MIDI (preferred):** exact pitches, velocity, timing, sustain pedal (CC64), ~ms latency. A
   digital piano with USB-MIDI makes recognition a non-problem.
 - **Microphone (fallback for acoustic pianos):**
-  - Single notes / one hand: reliable with monophonic pitch detection (YIN, CREPE, SwiftF0) in an
-    AudioWorklet.
+  - Single notes / one hand: reliable with monophonic pitch detection (YIN / autocorrelation /
+    SwiftF0) on an `AVAudioEngine` input tap using Accelerate (vDSP).
   - Two hands / chords: open-ended polyphonic transcription is research-grade (Basic Pitch gets
     close but is slow and makes octave/harmonic errors).
   - **Key trick:** the app knows the expected notes for the current bar, so don't transcribe —
@@ -41,8 +41,8 @@ avoided almost entirely by using MIDI.
 **Casio CDP-S110** (planned purchase):
 
 - 88 weighted, scaled hammer-action keys — right choice for building real technique.
-- USB Type-B port, class-compliant MIDI — works on macOS with no drivers, visible to Web MIDI and
-  `CoreMIDI`. Needs a **USB-A→USB-B (printer) cable**; not usually in the box. Use a USB-C→USB-B
+- USB Type-B port, class-compliant MIDI — works on macOS with no drivers, visible to
+  CoreMIDI. Needs a **USB-A→USB-B (printer) cable**; not usually in the box. Use a USB-C→USB-B
   cable or hub if the Mac has no USB-A.
 - Bundled sustain pedal (basic on/off switch) sends CC64 over USB — enough for sustain judging.
 - No Bluetooth on the S110 (irrelevant; wired MIDI is lower latency anyway). Verify at purchase.
@@ -59,25 +59,42 @@ The app must also be usable **before the piano arrives** via a computer-keyboard
 
 ---
 
-## 3. Platform: web core, wrapped as a Mac app
+## 3. Platform: native macOS app
 
-**Target: MacBook only (no iPad).** The functionality is identical in a browser and a native shell, so
-the decision is about packaging and effort.
+**Decision: fully native Swift app for the MacBook — no web wrapper, no Tauri, no WebView.**
 
-- The notation ecosystem (OSMD, VexFlow, abcjs) is JavaScript; native macOS has no score
-  renderer. A fully native Swift app would have to build its own engraver or embed a web view
-  anyway.
-- Web MIDI, Web Audio, `getUserMedia` + AudioWorklet cover everything needed on macOS in
-  Chrome/Edge (Safari's Web MIDI support is the weak spot).
-- **Plan:** develop and use it in Chrome on the MacBook first; then wrap the same UI with
-  **Tauri** for a real double-clickable `.app` (small bundle; Rust side can use CoreMIDI via
-  `midir` and CoreAudio via `cpal` if Web MIDI/Web Audio is ever limiting).
-- Full SwiftUI + AVAudioEngine + CoreMIDI is the alternative if the no-browser feel matters more
-  than development time — costs weeks on notation before the first playable drill, and is not
-  needed for the learning goal.
+| Layer | Technology |
+| --- | --- |
+| UI | SwiftUI (macOS 14+); notation drawn in a `Canvas` / CoreGraphics view |
+| Notation | Custom Swift engraver/renderer for a **MusicXML subset** + generated drills |
+| MIDI in/out | CoreMIDI (`MIDIInputPortCreateWithProtocol`, MIDI 1.0 UMP) or the `MIDIKit` SPM package |
+| Sound | `AVAudioEngine` + `AVAudioUnitSampler` with a bundled freely licensed SoundFont |
+| Playback / backing | `AVAudioSequencer` or scheduled `AVAudioPlayerNode` buffers; demos can also be sent as MIDI to the Casio |
+| Microphone | `AVAudioEngine` input tap + Accelerate (vDSP) FFT; constrained detection |
+| MusicXML / MIDI files | `XMLDocument`/`XMLParser` → internal model; small SMF parser (or MIDIKit) |
+| Persistence | SwiftData or SQLite for progress/stats; JSON for drill definitions |
+| Packaging | Xcode app target, app sandbox, `NSMicrophoneUsageDescription`; ad-hoc/dev signing is enough locally |
 
-Stack: Vite + TypeScript + React, VexFlow + OSMD, `@tonejs/midi`, Web MIDI API, AudioWorklet;
-Tauri wrapper after the MVP.
+### The one real cost: notation rendering
+
+macOS has no built-in score renderer, so a pure native app needs its own. Keep the scope tight:
+
+- **MVP engraver subset:** single and grand staff, treble/bass clef, key and time signatures,
+  noteheads/dots/accidentals, stems, beams (eighth/sixteenth), rests, simple ties, chords (single
+  voice per staff), cursor and per-note highlight/colour. That is enough for every drill and for
+  beginner-level repertoire extracted bar-by-bar from MusicXML.
+- **Not initially:** slurs, ornaments, cross-staff beaming, tuplets, multi-voice piano textures,
+  automatic line breaking for dense scores.
+- **Escape hatches if full classical engraving is ever needed:** compile **Verovio** (C++,
+  LGPL — check its MusicXML support) into an XCFramework and render its SVG; or embed a
+  `WKWebView` *only for the score pane*. Both keep the app itself native — but neither is needed
+  for the MVP.
+
+### Environment note
+
+Full **Xcode** is required for an app target, permissions and signing; only the Command Line Tools
+are currently installed. (A SwiftPM executable can run a SwiftUI window without Xcode, but
+bundling, Info.plist and microphone permission want a real app target.)
 
 ---
 
@@ -101,11 +118,13 @@ from this list. Imports just need to produce it.
 - Gives **left/right hand** cleanly (per staff) and supports per-note highlighting while rendering.
 - Cons: less abundant than MIDI for every piece you might want; big files; repeats need expanding
   to performance order.
-- Load with OSMD (`.musicxml`, `.xml`, `.mxl`); walk its parsed `MusicSheet` model to derive events.
+- Parse with `XMLDocument` (`.musicxml`, `.xml`; `.mxl` is just a zip around one of these) into
+  the internal model; hands come from staves.
 
 ### MIDI — best for *driving the engine*
 
-- Abundant, tiny, trivial to parse (`@tonejs/midi`). Exact note on/off, velocity, tempo map,
+- Abundant, tiny, trivial to parse (standard MIDI File; tiny parser or MIDIKit). Exact note
+  on/off, velocity, tempo map,
   time signature, pedal. Splits into early/late/velocity judgments.
 - **But MIDI is a performance, not a score**: no clefs/staves, no spelling (61 is just `C#`), no
   beaming, ties, slurs, rests, fingering or bar lines. Reconstructing sheet music from MIDI
@@ -118,20 +137,21 @@ from this list. Imports just need to produce it.
 ### ABC and JSON — best for *authoring drills*
 
 - JSON for app-generated exercises (five-finger patterns, scales, rhythm drills).
-- ABC notation (abcjs, abcnotation.com) is plain-text, human-writable, renders and has a cursor —
-  optional lightweight authoring path.
+- ABC notation (abcnotation.com) is plain-text and human-writable, but would need its own small
+  parser/renderer in a native app — optional, low priority.
 
 ### Recommended import behavior
 
-1. **File picker / drag-and-drop** accepting `.musicxml`, `.xml`, `.mxl`, `.mid`, `.midi`, `.abc`,
-   `.json`. Keep an in-app library (IndexedDB; optionally File System Access API pointing at a local
-   scores folder).
-2. **MusicXML** → OSMD for display; traverse the parsed score for events (hands come from staves).
+1. **File picker / drag-and-drop** accepting `.musicxml`, `.xml`, `.mxl`, `.mid`, `.midi`, `.json`
+   (`.abc` optional later). Keep an in-app library; imported files can also be referenced from a
+   local scores folder.
+2. **MusicXML** → native parser to internal model + native renderer for display and events
+   (hands come from staves).
 3. **MIDI** → parse events, choose a practice tempo, quantize to 1/8 or 1/16, **split hands**:
    - use track/channel separation if present;
    - otherwise fall back to a pitch split around C4 and let the user adjust.
-   - Display options: simplified staff from the quantized events (VexFlow), a note-lane view when
-     polyphony is too dense to engrave usefully, or pair with a MusicXML of the same piece.
+   - Display options: simplified staff from the quantized events (native renderer), a note-lane
+     view when polyphony is too dense to engrave usefully, or pair with a MusicXML of the same piece.
 4. **Fingering** is not in MIDI. Hand-authored for drills; for repertoire rely on MusicXML
    fingerings when present, otherwise leave it out and add heuristics later (they are unreliable).
    For a beginner, this is a real reason to prefer a MusicXML source for a piece when one exists.
@@ -196,15 +216,17 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
 
 ## 7. MVP milestones
 
-1. Vite + TS + React scaffold; render an authored C-position drill with VexFlow + cursor
-   (dev/use target: Chrome on the MacBook; Tauri `.app` wrap after MVP)
-2. Input abstraction: computer-keyboard simulator + Web MIDI listener (no piano needed to develop)
-3. Step-mode judging, correct/wrong feedback, cursor advance; then tempo mode
+1. Xcode project: SwiftUI app shell + native notation view; render an authored C-position drill
+   with cursor (start with the engraver subset needed for that drill, grow it as drills need it)
+2. Input abstraction: computer-keyboard simulator + CoreMIDI listener (no piano needed to develop);
+   route demo notes back out to the Casio
+3. Sound: AVAudioUnitSampler + bundled SoundFont; step-mode judging, correct/wrong feedback,
+   cursor advance; then tempo mode
 4. Drill library + first curriculum chapters; progress saved locally
-5. MusicXML import (OSMD display, event extraction)
+5. MusicXML import (native parser + renderer for the subset, event extraction)
 6. MIDI import (quantize, tempo, hand split, simplified staff / note-lane view)
 7. Microphone fallback: monophonic first, then constrained candidate-template detection
-8. Polish: stats, weak spots, SRS, PWA install
+8. Polish: stats, weak spots, SRS, app icon/entitlements
 
 ## 8. Open questions / risks
 
