@@ -84,6 +84,7 @@ final class SessionModel: ObservableObject {
     @Published var practiceMode: PracticeMode = .step {
         didSet {
             guard practiceMode != oldValue else { return }
+            stopPlayback()
             stopTempo()
             cancelTransientFeedback()
             feedback = .none
@@ -139,6 +140,10 @@ final class SessionModel: ObservableObject {
     @Published private(set) var tempoMessage: TempoMessage?
     @Published private(set) var tempoSummary: TempoSummary?
 
+    // Playback (listening)
+    @Published private(set) var isPlaying = false
+    @Published private(set) var playbackCursorIndex: Int?
+
     // Live input
     @Published private(set) var pressedNotes: Set<Int> = []
     @Published private(set) var lastEvent: NoteInputEvent?
@@ -159,6 +164,12 @@ final class SessionModel: ObservableObject {
     private var tempoPractice: TempoPractice?
     private var tempoTask: Task<Void, Never>?
     private var tempoMessageTask: Task<Void, Never>?
+    private var playbackTask: Task<Void, Never>?
+    private var playbackPlan: ScorePlayback?
+    private var playbackStart: TimeInterval = 0
+    private var playbackNextIndex = 0
+    /// MIDI note → elapsed time at which it should be released.
+    private var playbackActive: [Int: TimeInterval] = [:]
     private var midiNotes: Set<Int> = []
     private var simulatorNotes: Set<Int> = []
     private let midi = MIDIService()
@@ -219,6 +230,7 @@ final class SessionModel: ObservableObject {
     }
 
     deinit {
+        playbackTask?.cancel()
         midi.stop()
     }
 
@@ -360,10 +372,107 @@ final class SessionModel: ObservableObject {
         progressStore.save(progress)
     }
 
+    // MARK: - Playback (listening)
+
+    func togglePlayback() {
+        if isPlaying {
+            stopPlayback()
+        } else {
+            startPlayback()
+        }
+    }
+
+    func startPlayback() {
+        guard !isPlaying else { return }
+        stopTempo()
+
+        let plan = ScorePlayback(drill: drill, bpm: tempoBPM, leadIn: 0.25)
+        guard !plan.isEmpty else { return }
+
+        cancelTransientFeedback()
+        feedback = .none
+        playbackPlan = plan
+        playbackNextIndex = 0
+        playbackActive = [:]
+        playbackCursorIndex = plan.notes.first?.noteIndex
+        playbackStart = CACurrentMediaTime()
+        isPlaying = true
+
+        playbackTask?.cancel()
+        playbackTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                self?.tickPlayback()
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+        }
+    }
+
+    func stopPlayback() {
+        guard isPlaying || playbackTask != nil else { return }
+        finishPlayback(completed: false)
+    }
+
+    private func tickPlayback() {
+        guard let plan = playbackPlan, isPlaying else { return }
+        let elapsed = CACurrentMediaTime() - playbackStart
+
+        // Release notes whose sounding duration has elapsed.
+        let ending = playbackActive.filter { elapsed >= $0.value }.map(\.key)
+        for midiNote in ending {
+            playbackActive.removeValue(forKey: midiNote)
+            sampler.noteOff(midiNote: midiNote)
+            midi.sendNoteOff(midiNote: midiNote)
+        }
+
+        // Trigger every note whose start time has arrived.
+        while playbackNextIndex < plan.notes.count,
+              elapsed >= plan.notes[playbackNextIndex].startTime {
+            let note = plan.notes[playbackNextIndex]
+            playbackNextIndex += 1
+
+            if playbackActive[note.midiNote] != nil {
+                playbackActive.removeValue(forKey: note.midiNote)
+                sampler.noteOff(midiNote: note.midiNote)
+                midi.sendNoteOff(midiNote: note.midiNote)
+            }
+            sampler.noteOn(midiNote: note.midiNote, velocity: 88)
+            midi.sendNoteOn(midiNote: note.midiNote, velocity: 88)
+            playbackActive[note.midiNote] = note.startTime + note.duration
+            if playbackCursorIndex != note.noteIndex {
+                playbackCursorIndex = note.noteIndex
+            }
+        }
+
+        if elapsed >= plan.totalDuration {
+            finishPlayback(completed: true)
+        }
+    }
+
+    private func finishPlayback(completed: Bool) {
+        playbackTask?.cancel()
+        playbackTask = nil
+        for midiNote in Array(playbackActive.keys) {
+            sampler.noteOff(midiNote: midiNote)
+            midi.sendNoteOff(midiNote: midiNote)
+        }
+        playbackActive.removeAll()
+        playbackPlan = nil
+        isPlaying = false
+        playbackCursorIndex = nil
+
+        if completed, practiceMode == .step {
+            practice.restart()
+            syncFromPractice()
+            cancelTransientFeedback()
+            feedback = .none
+        }
+    }
+
     // MARK: - Step-mode controls
 
     func moveCursor(by delta: Int) {
         guard practiceMode == .step else { return }
+        stopPlayback()
         practice.moveCursor(by: delta)
         syncFromPractice()
         cancelTransientFeedback()
@@ -372,6 +481,7 @@ final class SessionModel: ObservableObject {
 
     func restart() {
         guard practiceMode == .step else { return }
+        stopPlayback()
         practice.restart()
         syncFromPractice()
         cancelTransientFeedback()
@@ -379,7 +489,7 @@ final class SessionModel: ObservableObject {
     }
 
     func playHint() {
-        guard practiceMode == .step, let midiNote = practice.expectedMidiNote else { return }
+        guard practiceMode == .step, !isPlaying, let midiNote = practice.expectedMidiNote else { return }
         sampler.playNote(midiNote: midiNote, velocity: 90, duration: 0.7)
         midi.sendNoteOn(midiNote: midiNote, velocity: 90)
         Task { @MainActor [weak self] in
@@ -392,6 +502,7 @@ final class SessionModel: ObservableObject {
 
     func startTempo() {
         guard practiceMode == .tempo else { return }
+        stopPlayback()
         stopTempo()
 
         let now = CACurrentMediaTime()
@@ -548,8 +659,10 @@ final class SessionModel: ObservableObject {
             }
         }
 
-        guard event.kind == .noteOn else { return }
-        lastEvent = event
+        if event.kind == .noteOn {
+            lastEvent = event
+        }
+        guard event.kind == .noteOn, !isPlaying else { return }
 
         switch practiceMode {
         case .step:
@@ -635,6 +748,7 @@ final class SessionModel: ObservableObject {
     }
 
     private func resetPractice() {
+        stopPlayback()
         cancelTransientFeedback()
         practice = StepPractice(drill: drill)
         syncFromPractice()
@@ -664,6 +778,25 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var drill: Drill { model.drill }
+
+    private var activeCursorIndex: Int? {
+        if model.isPlaying { return model.playbackCursorIndex }
+        return model.practiceMode == .tempo ? model.tempoCursorNoteIndex : model.cursorIndex
+    }
+
+    private var activeCursorState: PracticeCursorState {
+        if model.isPlaying || model.practiceMode == .tempo { return .normal }
+        return model.cursorState
+    }
+
+    private var playbackStatusText: String {
+        if let index = model.playbackCursorIndex,
+           drill.notes.indices.contains(index),
+           let name = drill.notes[index].note.pitch?.displayName {
+            return "▶ Playing \(name) · \(Int(model.tempoBPM)) BPM"
+        }
+        return "▶ Playing…"
+    }
 
     private var tempoNoteColors: [Int: Color] {
         guard model.practiceMode == .tempo else { return [:] }
@@ -902,21 +1035,17 @@ struct ContentView: View {
                         if model.viewMode == .staff {
                             NotationSheet(
                                 drill: drill,
-                                cursorIndex: model.practiceMode == .tempo
-                                    ? model.tempoCursorNoteIndex
-                                    : model.cursorIndex,
+                                cursorIndex: activeCursorIndex,
                                 maxWidth: sheetWidth,
-                                cursorState: model.practiceMode == .tempo ? .normal : model.cursorState,
+                                cursorState: activeCursorState,
                                 noteColors: tempoNoteColors
                             )
                         } else {
                             NoteLaneSheet(
                                 drill: drill,
-                                cursorIndex: model.practiceMode == .tempo
-                                    ? model.tempoCursorNoteIndex
-                                    : model.cursorIndex,
+                                cursorIndex: activeCursorIndex,
                                 maxWidth: sheetWidth,
-                                cursorState: model.practiceMode == .tempo ? .normal : model.cursorState,
+                                cursorState: activeCursorState,
                                 noteColors: tempoNoteColors
                             )
                         }
@@ -1022,18 +1151,41 @@ struct ContentView: View {
     }
 
     private func controls(width: CGFloat) -> some View {
-        let note = model.currentNote
-        let position = model.position
+        let playbackIndex = model.isPlaying ? model.playbackCursorIndex : nil
+        let note: DrillNote? = {
+            if let playbackIndex, drill.notes.indices.contains(playbackIndex) {
+                return drill.notes[playbackIndex]
+            }
+            return model.currentNote
+        }()
+        let position: Int = {
+            if let playbackIndex,
+               let pos = drill.playableNoteIndices.firstIndex(of: playbackIndex) {
+                return pos + 1
+            }
+            return model.position
+        }()
         let count = model.playableCount
 
         return HStack(alignment: .center, spacing: 12) {
             HStack(spacing: 8) {
                 Button {
+                    model.togglePlayback()
+                } label: {
+                    Label(
+                        model.isPlaying ? "Stop" : "Play",
+                        systemImage: model.isPlaying ? "stop.fill" : "play.fill"
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+                .help("Listen to the whole drill at \(Int(model.tempoBPM)) BPM (change the speed in Tempo mode)")
+
+                Button {
                     model.playHint()
                 } label: {
                     Label("Hear it", systemImage: "speaker.wave.2.fill")
                 }
-                .disabled(model.completed || model.expectedMidiNote == nil)
+                .disabled(model.completed || model.expectedMidiNote == nil || model.isPlaying)
 
                 Button {
                     model.restart()
@@ -1070,28 +1222,34 @@ struct ContentView: View {
 
     @ViewBuilder
     private var feedbackLine: some View {
-        switch model.feedback {
-        case .none:
-            if let midi = model.expectedMidiNote {
-                Text("Play \(Pitch.fromMIDI(midi).displayName) to continue")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
-            } else {
-                Text(" ")
-                    .font(.callout)
+        if model.isPlaying {
+            Text(playbackStatusText)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.secondary)
+        } else {
+            switch model.feedback {
+            case .none:
+                if let midi = model.expectedMidiNote {
+                    Text("Play \(Pitch.fromMIDI(midi).displayName) to continue")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(" ")
+                        .font(.callout)
+                }
+            case .correct(let noteName):
+                Text("✓ \(noteName) — correct")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.green)
+            case .wrong(_, let playedName, _, let expectedName):
+                Text("✗ Heard \(playedName) — play \(expectedName)")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.red)
+            case .completed:
+                Text("✓ Drill complete — nice work!")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.green)
             }
-        case .correct(let noteName):
-            Text("✓ \(noteName) — correct")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.green)
-        case .wrong(_, let playedName, _, let expectedName):
-            Text("✗ Heard \(playedName) — play \(expectedName)")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.red)
-        case .completed:
-            Text("✓ Drill complete — nice work!")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(.green)
         }
     }
 
@@ -1115,6 +1273,17 @@ struct ContentView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
+
+                Button {
+                    model.togglePlayback()
+                } label: {
+                    Label(
+                        model.isPlaying ? "Stop" : "Listen",
+                        systemImage: model.isPlaying ? "stop.fill" : "play.fill"
+                    )
+                }
+                .disabled(active)
+                .help("Listen to the drill at \(Int(model.tempoBPM)) BPM")
 
                 HStack(spacing: 6) {
                     Text("\(Int(model.tempoBPM)) BPM")
@@ -1149,36 +1318,42 @@ struct ContentView: View {
 
     @ViewBuilder
     private var tempoStatusLine: some View {
-        switch model.tempoPhase {
-        case .idle:
-            Text("Start for a \(model.countInBeats)-beat count-in at \(Int(model.tempoBPM)) BPM · latency \(signedMs(model.effectiveLatency * 1000))")
-                .font(.callout.weight(.medium))
-                .foregroundStyle(.secondary)
-        case .countIn:
-            Text("Count-in… get ready")
+        if model.isPlaying {
+            Text(playbackStatusText)
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(.orange)
-        case .running:
-            if let message = model.tempoMessage {
-                Text(message.text)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(message.isError ? .red : .green)
-            } else if let next = model.tempoNextNoteName {
-                Text("Play along — next: \(next)")
+                .foregroundStyle(.secondary)
+        } else {
+            switch model.tempoPhase {
+            case .idle:
+                Text("Start for a \(model.countInBeats)-beat count-in at \(Int(model.tempoBPM)) BPM · latency \(signedMs(model.effectiveLatency * 1000))")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
-            } else {
-                Text("Play along")
-                    .font(.callout.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-        case .finished:
-            if let summary = model.tempoSummary {
-                Text(summaryText(summary))
+            case .countIn:
+                Text("Count-in… get ready")
                     .font(.callout.weight(.semibold))
-                    .foregroundStyle(summary.isPerfect ? .green : .primary)
-            } else {
-                Text("Finished")
+                    .foregroundStyle(.orange)
+            case .running:
+                if let message = model.tempoMessage {
+                    Text(message.text)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(message.isError ? .red : .green)
+                } else if let next = model.tempoNextNoteName {
+                    Text("Play along — next: \(next)")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text("Play along")
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+            case .finished:
+                if let summary = model.tempoSummary {
+                    Text(summaryText(summary))
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(summary.isPerfect ? .green : .primary)
+                } else {
+                    Text("Finished")
+                }
             }
         }
     }

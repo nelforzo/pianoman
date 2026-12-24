@@ -9,8 +9,10 @@ available MIDI/MusicXML sources**.
 > File parser (formats 0/1, running status, running-length deltas, tempo/time-signature meta),
 > quantization, two-hand splitting (tracks/channels with name hints and mean-pitch grouping, or a
 > pitch split adjustable in the sidebar: Auto / C3 / C4 / C5), importer for `.mid`/`.midi` copied
-> into the imported library, and a Staff | Lane view toggle with a piano-roll note view. Sample
-> scores: `Examples/ode-to-joy.musicxml`. The microphone fallback is still to come.
+> into the imported library, a Staff | Lane view toggle with a piano-roll note view, and a
+> **Play** button that plays the whole drill (built-in or imported) at the Tempo-mode BPM with the
+> cursor following along. Sample scores: `Examples/ode-to-joy.musicxml`. The microphone fallback
+> is still to come.
 
 ## Quick start (no Xcode needed)
 
@@ -294,6 +296,13 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
 - **Sound:** `PianoSampler` uses `AVAudioEngine` + `AVAudioUnitSampler` with the system DLS bank;
   simulated keys and hints sound through the Mac, real Casio input relies on the piano's own
   sound, and any connected MIDI destination also receives hint notes.
+- **Play / Listen (implemented):** the **Play** button in Step mode (and **Listen** in Tempo mode)
+  plays every note of the current drill — including imported MusicXML and MIDI files — through the
+  sampler and any connected MIDI destination at the Tempo-mode BPM (40–160, default 72). The cursor
+  follows the sounding note and the readout shows `▶ Playing G4 · 150 BPM`; judging is paused while
+  listening; **Stop** releases held notes immediately; natural completion returns Step mode to the
+  first note (ready to practice). Changing drill/mode, restarting, starting a tempo run or moving
+  the cursor stops playback. Timeline logic lives in `PianomanCore.ScorePlayback` (unit-tested).
 - **Tempo mode (implemented):** one measure of count-in clicks, then the drill runs at the chosen
   BPM (40–160). Each note has a target time = count-in end + global beat × 60/BPM + latency offset;
   a played note within ±220 ms of a pending target with the same pitch is a hit (nearest pending
