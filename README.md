@@ -5,7 +5,20 @@ play, tells you whether you hit the right notes, and advances the sheet. Built t
 **Casio CDP-S110** (88 weighted keys, USB-MIDI) and to support **classical repertoire from freely
 available MIDI/MusicXML sources**.
 
-> Status: design notes / pre-MVP. Nothing implemented yet.
+> Status: **step 1 done** — SwiftPM package, native SwiftUI shell, hand-written notation renderer
+> (treble staff, notes/stems/ledger lines, cursor highlight) and two authored C-position drills
+> with ← → / Previous / Next cursor stepping. No MIDI/audio yet.
+
+## Quick start (no Xcode needed)
+
+```sh
+swift test                              # core model + layout tests (Swift Testing)
+swift run Pianoman                      # dev run
+./scripts/bundle.sh && open build/Pianoman.app
+
+# render the sheet to a PNG without opening a window (dev aid)
+swift run Pianoman --snapshot /tmp/sheet.png [--width 900] [--drill 1] [--cursor 4]
+```
 
 ---
 
@@ -234,9 +247,10 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
 
 ## 7. MVP milestones
 
-1. SwiftPM package (`PianomanCore`/`PianomanMedia`/`Pianoman`) + `scripts/bundle.sh`; SwiftUI shell +
-   native notation view; render an authored C-position drill with cursor (start with the engraver
-   subset needed for that drill, grow it as drills need it)
+1. ~~SwiftPM package + `scripts/bundle.sh`; SwiftUI shell + native notation view; authored
+   C-position drills with cursor~~ — **done** (`PianomanCore` + `Pianoman`; `PianomanMedia` comes
+   with the MIDI/audio steps). Note: CLT-only builds cannot use the `@State` macro (the SDK's
+   SwiftUI macro plugin is missing), so the UI uses `ObservableObject` + `@StateObject`.
 2. Input abstraction: computer-keyboard simulator + CoreMIDI listener (no piano needed to develop);
    route demo notes back out to the Casio
 3. Sound: AVAudioUnitSampler + bundled SoundFont; step-mode judging, correct/wrong feedback,

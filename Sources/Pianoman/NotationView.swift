@@ -1,0 +1,293 @@
+import SwiftUI
+import PianomanCore
+
+/// Colours for the sheet music, tuned for light and dark appearance.
+struct NotationPalette {
+    let paper: Color
+    let ink: Color
+    let mutedInk: Color
+    let accent: Color
+    let shadow: Color
+
+    init(colorScheme: ColorScheme) {
+        if colorScheme == .dark {
+            paper = Color(red: 0.115, green: 0.118, blue: 0.128)
+            ink = Color(red: 0.93, green: 0.92, blue: 0.88)
+            mutedInk = ink.opacity(0.45)
+            accent = Color(red: 1.0, green: 0.56, blue: 0.22)
+            shadow = .black.opacity(0.35)
+        } else {
+            paper = Color(red: 0.995, green: 0.991, blue: 0.976)
+            ink = Color(red: 0.11, green: 0.11, blue: 0.13)
+            mutedInk = ink.opacity(0.38)
+            accent = Color(red: 0.90, green: 0.36, blue: 0.08)
+            shadow = .black.opacity(0.07)
+        }
+    }
+}
+
+/// A paper card containing the engraved drill.
+struct NotationSheet: View {
+    let drill: Drill
+    let cursorIndex: Int
+    let maxWidth: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+    private let padding: CGFloat = 20
+
+    var body: some View {
+        let palette = NotationPalette(colorScheme: colorScheme)
+        let pageWidth = max(maxWidth - padding * 2, 300)
+        let layout = NotationLayout(drill: drill, pageWidth: pageWidth)
+
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(palette.paper)
+
+            Canvas { context, _ in
+                NotationRenderer.draw(
+                    &context,
+                    layout: layout,
+                    cursorIndex: cursorIndex,
+                    palette: palette
+                )
+            }
+            .frame(width: layout.size.width, height: layout.size.height)
+            .padding(padding)
+        }
+        .frame(width: maxWidth, height: layout.size.height + padding * 2)
+        .overlay(
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(palette.ink.opacity(0.09), lineWidth: 1)
+        )
+        .shadow(color: palette.shadow, radius: 12, y: 4)
+    }
+}
+
+/// Draws a laid-out drill into a SwiftUI graphics context.
+enum NotationRenderer {
+    static func draw(
+        _ context: inout GraphicsContext,
+        layout: NotationLayout,
+        cursorIndex: Int,
+        palette: NotationPalette
+    ) {
+        let m = layout.metrics
+        let ink = palette.ink
+        let drill = layout.drill
+
+        for system in layout.systems {
+            let isLastSystem = system.index == layout.systems.count - 1
+            let staffRight = system.measures.last.map {
+                $0.x + $0.width + (isLastSystem ? 8 : 0)
+            } ?? (system.clefX + 40)
+
+            // Staff lines
+            var staffPath = Path()
+            for line in 0..<5 {
+                let y = system.staffTop + CGFloat(line) * m.lineSpacing
+                staffPath.move(to: CGPoint(x: m.leadingMargin, y: y))
+                staffPath.addLine(to: CGPoint(x: staffRight, y: y))
+            }
+            context.stroke(staffPath, with: .color(ink.opacity(0.72)), lineWidth: 1.0)
+
+            // Clef
+            context.draw(
+                Text(verbatim: drill.clef.glyph)
+                    .font(.custom("Apple Symbols", fixedSize: m.lineSpacing * 6.2))
+                    .foregroundStyle(ink),
+                at: CGPoint(x: system.clefX, y: system.staffBottom - m.lineSpacing * 2.05),
+                anchor: .center
+            )
+
+            // Time signature
+            let timeFont = Font.system(size: m.lineSpacing * 2.1, weight: .bold, design: .serif)
+            context.draw(
+                Text(verbatim: "\(drill.timeSignature.beats)")
+                    .font(timeFont)
+                    .foregroundStyle(ink),
+                at: CGPoint(x: system.timeSignatureX, y: system.staffTop + m.lineSpacing),
+                anchor: .center
+            )
+            context.draw(
+                Text(verbatim: "\(drill.timeSignature.beatUnit)")
+                    .font(timeFont)
+                    .foregroundStyle(ink),
+                at: CGPoint(x: system.timeSignatureX, y: system.staffTop + m.lineSpacing * 3),
+                anchor: .center
+            )
+
+            // Measure number above the start of each system
+            if let firstMeasure = system.measures.first {
+                context.draw(
+                    Text(verbatim: "\(firstMeasure.measureIndex + 1)")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(palette.mutedInk),
+                    at: CGPoint(x: firstMeasure.x, y: system.staffTop - 18),
+                    anchor: .leading
+                )
+            }
+
+            // Barlines
+            for measure in system.measures {
+                let x = measure.x + measure.width
+                let isFinal = measure.measureIndex == drill.measureCount - 1
+
+                var barPath = Path()
+                barPath.move(to: CGPoint(x: x, y: system.staffTop))
+                barPath.addLine(to: CGPoint(x: x, y: system.staffBottom))
+                context.stroke(barPath, with: .color(ink.opacity(0.82)), lineWidth: 1.0)
+
+                if isFinal {
+                    var thickBar = Path()
+                    thickBar.move(to: CGPoint(x: x + 5, y: system.staffTop))
+                    thickBar.addLine(to: CGPoint(x: x + 5, y: system.staffBottom))
+                    context.stroke(thickBar, with: .color(ink.opacity(0.82)), lineWidth: 3.0)
+                }
+            }
+
+            // Notes
+            for measure in system.measures {
+                for noteLayout in measure.notes {
+                    drawNote(
+                        &context,
+                        noteLayout: noteLayout,
+                        system: system,
+                        metrics: m,
+                        cursorIndex: cursorIndex,
+                        palette: palette
+                    )
+                }
+            }
+        }
+    }
+
+    private static func drawNote(
+        _ context: inout GraphicsContext,
+        noteLayout: NotationLayout.NoteLayout,
+        system: NotationLayout.SystemLayout,
+        metrics m: NotationMetrics,
+        cursorIndex: Int,
+        palette: NotationPalette
+    ) {
+        let isCursor = noteLayout.noteIndex == cursorIndex
+        let ink = isCursor ? palette.accent : palette.ink
+        let center = noteLayout.center
+        let note = noteLayout.note.note
+
+        // Cursor highlight band behind the note, extended when the note is
+        // above/below the staff (e.g. C4 on its ledger line).
+        if isCursor {
+            var bandTop = system.staffTop - 6
+            var bandBottom = system.staffBottom + 6
+            bandTop = min(bandTop, center.y - 15)
+            bandBottom = max(bandBottom, center.y + 15)
+            for ledgerY in noteLayout.ledgerYs {
+                bandTop = min(bandTop, ledgerY - 8)
+                bandBottom = max(bandBottom, ledgerY + 8)
+            }
+            let bandRect = CGRect(
+                x: center.x - 17,
+                y: bandTop,
+                width: 34,
+                height: bandBottom - bandTop
+            )
+            context.fill(
+                Path(roundedRect: bandRect, cornerRadius: 8, style: .continuous),
+                with: .color(palette.accent.opacity(0.15))
+            )
+        }
+
+        if note.isRest {
+            context.draw(
+                Text(verbatim: note.value.restGlyph)
+                    .font(.custom("Apple Symbols", fixedSize: m.lineSpacing * 3.2))
+                    .foregroundStyle(ink),
+                at: center,
+                anchor: .center
+            )
+            return
+        }
+
+        // Ledger lines
+        if !noteLayout.ledgerYs.isEmpty {
+            var ledgerPath = Path()
+            for y in noteLayout.ledgerYs {
+                ledgerPath.move(to: CGPoint(x: center.x - 10, y: y))
+                ledgerPath.addLine(to: CGPoint(x: center.x + 10, y: y))
+            }
+            context.stroke(ledgerPath, with: .color(palette.ink.opacity(0.82)), lineWidth: 1.1)
+        }
+
+        // Accidental
+        if noteLayout.requiresAccidental, let pitch = note.pitch {
+            let glyph = pitch.alter > 0 ? "♯" : "♭"
+            context.draw(
+                Text(verbatim: glyph)
+                    .font(.system(size: m.lineSpacing * 1.75, weight: .medium))
+                    .foregroundStyle(ink),
+                at: CGPoint(x: center.x - 16, y: center.y - 1),
+                anchor: .center
+            )
+        }
+
+        let isWhole = note.value == .whole
+        let rx: CGFloat = isWhole ? 7.6 : 6.5
+        let ry: CGFloat = isWhole ? 4.9 : 4.7
+
+        // Stem and flag
+        if note.value.hasStem {
+            let stemLength = m.lineSpacing * 3.3
+            let stemX: CGFloat
+            let stemStart: CGFloat
+            let stemEnd: CGFloat
+
+            switch noteLayout.stemDirection {
+            case .up:
+                stemX = center.x + rx * 0.92
+                stemStart = center.y - 0.5
+                stemEnd = center.y - stemLength
+            case .down:
+                stemX = center.x - rx * 0.92
+                stemStart = center.y + 0.5
+                stemEnd = center.y + stemLength
+            }
+
+            var stem = Path()
+            stem.move(to: CGPoint(x: stemX, y: stemStart))
+            stem.addLine(to: CGPoint(x: stemX, y: stemEnd))
+            context.stroke(stem, with: .color(ink), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+
+            if note.value.hasFlag {
+                let direction: CGFloat = noteLayout.stemDirection == .up ? 1 : -1
+                let tip = CGPoint(x: stemX, y: stemEnd)
+                var flag = Path()
+                flag.move(to: tip)
+                flag.addCurve(
+                    to: CGPoint(x: tip.x + 11, y: tip.y + 18 * direction),
+                    control1: CGPoint(x: tip.x + 11, y: tip.y + 4 * direction),
+                    control2: CGPoint(x: tip.x + 12, y: tip.y + 10 * direction)
+                )
+                flag.addCurve(
+                    to: CGPoint(x: tip.x, y: tip.y + 12 * direction),
+                    control1: CGPoint(x: tip.x + 7, y: tip.y + 12 * direction),
+                    control2: CGPoint(x: tip.x + 3, y: tip.y + 12 * direction)
+                )
+                flag.closeSubpath()
+                context.fill(flag, with: .color(ink))
+            }
+        }
+
+        // Notehead (rotated ellipse)
+        var head = context
+        head.translateBy(x: center.x, y: center.y)
+        head.rotate(by: .degrees(isWhole ? -8 : -22))
+        let headRect = CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2)
+        let headPath = Path(ellipseIn: headRect)
+        if note.value.isFilled {
+            head.fill(headPath, with: .color(ink))
+        } else {
+            head.stroke(headPath, with: .color(ink), lineWidth: 1.9)
+        }
+    }
+}
