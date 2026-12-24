@@ -192,6 +192,77 @@ enum NotationRenderer {
         }
     }
 
+    /// Draws rests as vector shapes (Apple Symbols has clef glyphs but not rest
+    /// glyphs).
+    private static func drawRest(
+        _ context: inout GraphicsContext,
+        value: NoteValue,
+        center: CGPoint,
+        ink: Color,
+        metrics m: NotationMetrics
+    ) {
+        let x = center.x
+        switch value {
+        case .whole:
+            // Hangs below the second line from the top.
+            let rect = CGRect(x: x - 6, y: center.y - m.lineSpacing, width: 12, height: 6)
+            context.fill(Path(rect), with: .color(ink))
+        case .half:
+            // Sits on the middle line.
+            let rect = CGRect(x: x - 6, y: center.y - 6, width: 12, height: 6)
+            context.fill(Path(rect), with: .color(ink))
+        case .quarter:
+            // Stylized zigzag with a bottom hook.
+            var path = Path()
+            path.move(to: CGPoint(x: x + 2, y: center.y - m.lineSpacing * 1.1))
+            path.addLine(to: CGPoint(x: x - 3, y: center.y - m.lineSpacing * 0.25))
+            path.addLine(to: CGPoint(x: x + 3, y: center.y + m.lineSpacing * 0.15))
+            path.addLine(to: CGPoint(x: x - 2.5, y: center.y + m.lineSpacing * 0.65))
+            path.addQuadCurve(
+                to: CGPoint(x: x + 2, y: center.y + m.lineSpacing * 1.15),
+                control: CGPoint(x: x + 6, y: center.y + m.lineSpacing * 0.9)
+            )
+            context.stroke(
+                path,
+                with: .color(ink),
+                style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round)
+            )
+        case .eighth:
+            // Slanted stroke, dot and hook.
+            var stroke = Path()
+            stroke.move(to: CGPoint(x: x + 1, y: center.y - m.lineSpacing * 0.9))
+            stroke.addLine(to: CGPoint(x: x - 2.5, y: center.y + m.lineSpacing * 0.55))
+            context.stroke(stroke, with: .color(ink), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+            let dot = CGRect(x: x - 4.5, y: center.y - m.lineSpacing * 0.25, width: 3.8, height: 3.8)
+            context.fill(Path(ellipseIn: dot), with: .color(ink))
+            var hook = Path()
+            hook.move(to: CGPoint(x: x + 1, y: center.y - m.lineSpacing * 0.9))
+            hook.addQuadCurve(
+                to: CGPoint(x: x + 5, y: center.y - m.lineSpacing * 0.35),
+                control: CGPoint(x: x + 4.5, y: center.y - m.lineSpacing * 0.85)
+            )
+            context.stroke(hook, with: .color(ink), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+        case .sixteenth:
+            var stroke = Path()
+            stroke.move(to: CGPoint(x: x + 1, y: center.y - m.lineSpacing * 0.95))
+            stroke.addLine(to: CGPoint(x: x - 2.5, y: center.y + m.lineSpacing * 0.75))
+            context.stroke(stroke, with: .color(ink), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
+            for dy in [CGFloat(-0.35), 0.05] {
+                let dot = CGRect(x: x - 4.5, y: center.y + m.lineSpacing * dy, width: 3.6, height: 3.6)
+                context.fill(Path(ellipseIn: dot), with: .color(ink))
+            }
+            for dy in [CGFloat(-0.95), -0.55] {
+                var hook = Path()
+                hook.move(to: CGPoint(x: x + 1, y: center.y + m.lineSpacing * dy))
+                hook.addQuadCurve(
+                    to: CGPoint(x: x + 5, y: center.y + m.lineSpacing * (dy + 0.55)),
+                    control: CGPoint(x: x + 4.5, y: center.y + m.lineSpacing * (dy + 0.05))
+                )
+                context.stroke(hook, with: .color(ink), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+            }
+        }
+    }
+
     private static func drawNote(
         _ context: inout GraphicsContext,
         noteLayout: NotationLayout.NoteLayout,
@@ -231,13 +302,7 @@ enum NotationRenderer {
         }
 
         if note.isRest {
-            context.draw(
-                Text(verbatim: note.value.restGlyph)
-                    .font(.custom("Apple Symbols", fixedSize: m.lineSpacing * 3.2))
-                    .foregroundStyle(ink),
-                at: center,
-                anchor: .center
-            )
+            drawRest(&context, value: note.value, center: center, ink: ink, metrics: m)
             return
         }
 

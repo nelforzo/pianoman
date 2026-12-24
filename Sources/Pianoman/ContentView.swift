@@ -40,6 +40,7 @@ enum SessionFeedback: Equatable {
 /// Tools SDK does not ship the SwiftUI macro plugin.
 @MainActor
 final class SessionModel: ObservableObject {
+    let chapters = DrillLibrary.chapters
     let drills = DrillLibrary.all
 
     @Published var drillIndex = 0 {
@@ -90,6 +91,11 @@ final class SessionModel: ObservableObject {
     @Published private(set) var audioIssue: String?
     @Published private(set) var automaticLatency: TimeInterval = 0
 
+    // Saved progress
+    @Published private(set) var progress = PracticeProgress()
+    private let progressStore = ProgressStore()
+
+    private var tempoDrillID: String?
     private var practice: StepPractice
     private var tempoPractice: TempoPractice?
     private var tempoTask: Task<Void, Never>?
@@ -103,6 +109,7 @@ final class SessionModel: ObservableObject {
     init() {
         practice = StepPractice(drill: drills[0])
         cursorIndex = practice.cursorIndex
+        progress = progressStore.load()
 
         audioAvailable = sampler.ensureRunning()
         audioIssue = sampler.loadError
@@ -208,6 +215,36 @@ final class SessionModel: ObservableObject {
         return "\(lastEvent.pitch.displayName) · vel \(lastEvent.velocity)"
     }
 
+    func drillProgress(for drill: Drill) -> DrillProgress? {
+        progress[drill.id]
+    }
+
+    private func recordStepCompletion(for drillID: String) {
+        var entry = progress[drillID] ?? DrillProgress()
+        entry.stepCompleted = true
+        entry.lastPracticed = Date()
+        progress[drillID] = entry
+        progressStore.save(progress)
+    }
+
+    private func recordTempoResult(_ summary: TempoSummary, drillID: String) {
+        var entry = progress[drillID] ?? DrillProgress()
+        entry.lastPracticed = Date()
+        if let oldAccuracy = entry.tempoBestAccuracy {
+            if summary.accuracy > oldAccuracy + 1e-9 {
+                entry.tempoBestAccuracy = summary.accuracy
+                entry.tempoBestHits = summary.hits
+                entry.tempoBestTotal = summary.totalNotes
+            }
+        } else {
+            entry.tempoBestAccuracy = summary.accuracy
+            entry.tempoBestHits = summary.hits
+            entry.tempoBestTotal = summary.totalNotes
+        }
+        progress[drillID] = entry
+        progressStore.save(progress)
+    }
+
     // MARK: - Step-mode controls
 
     func moveCursor(by delta: Int) {
@@ -245,6 +282,7 @@ final class SessionModel: ObservableObject {
         let now = CACurrentMediaTime()
         let leadIn = 0.8
         let start = now + leadIn
+        tempoDrillID = drill.id
         let session = TempoPractice(
             drill: drill,
             bpm: tempoBPM,
@@ -271,6 +309,7 @@ final class SessionModel: ObservableObject {
         tempoMessageTask = nil
         sampler.stopClicks()
         tempoPractice = nil
+        tempoDrillID = nil
         tempoStatuses = [:]
         tempoCursorNoteIndex = nil
         tempoMessage = nil
@@ -320,6 +359,7 @@ final class SessionModel: ObservableObject {
         tempoMessage = nil
         tempoSummary = session.summary
         tempoPhase = .finished
+        recordTempoResult(session.summary, drillID: tempoDrillID ?? drill.id)
     }
 
     private func setTempoMessage(_ message: TempoMessage, clearAfter seconds: TimeInterval) {
@@ -413,6 +453,7 @@ final class SessionModel: ObservableObject {
             if finished {
                 cancelTransientFeedback()
                 feedback = .completed
+                recordStepCompletion(for: drill.id)
             } else {
                 let name = drill.notes.indices.contains(noteIndex)
                     ? (drill.notes[noteIndex].note.pitch?.displayName ?? event.pitch.displayName)
@@ -509,9 +550,144 @@ struct ContentView: View {
 
     private var drill: Drill { model.drill }
 
+    private var tempoNoteColors: [Int: Color] {
+        guard model.practiceMode == .tempo else { return [:] }
+        let good = colorScheme == .dark
+            ? Color(red: 0.40, green: 0.85, blue: 0.52)
+            : Color(red: 0.13, green: 0.60, blue: 0.29)
+        let bad = colorScheme == .dark
+            ? Color(red: 1.0, green: 0.42, blue: 0.38)
+            : Color(red: 0.85, green: 0.20, blue: 0.18)
+
+        var colors: [Int: Color] = [:]
+        for (noteIndex, status) in model.tempoStatuses {
+            switch status {
+            case .hit:
+                colors[noteIndex] = good
+            case .missed:
+                colors[noteIndex] = bad
+            case .pending:
+                break
+            }
+        }
+        return colors
+    }
+
     var body: some View {
+        NavigationSplitView {
+            sidebar
+                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 300)
+        } detail: {
+            detail
+        }
+        .background(
+            KeyboardMonitor(
+                onKeyDown: { model.simulatorKeyDown($0) },
+                onKeyUp: { model.simulatorKeyUp($0) },
+                onArrow: { model.moveCursor(by: $0) }
+            )
+            .frame(width: 0, height: 0)
+        )
+    }
+
+    // MARK: - Sidebar
+
+    private var drillSelection: Binding<Int?> {
+        Binding(
+            get: { model.drillIndex },
+            set: { newValue in
+                if let newValue, newValue != model.drillIndex {
+                    model.drillIndex = newValue
+                }
+            }
+        )
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: "pianokeys")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Pianoman")
+                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                    Text("Learn piano, one note at a time")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 10)
+
+            List(selection: drillSelection) {
+                ForEach(Array(model.chapters.enumerated()), id: \.element.id) { _, chapter in
+                    Section {
+                        ForEach(chapter.drills) { item in
+                            sidebarRow(item)
+                        }
+                    } header: {
+                        Text("\(chapter.number) · \(chapter.title)")
+                    }
+                }
+            }
+            .listStyle(.sidebar)
+        }
+    }
+
+    private func sidebarRow(_ item: Drill) -> some View {
+        let index = model.drills.firstIndex(where: { $0.id == item.id }) ?? 0
+        let entry = model.drillProgress(for: item)
+
+        return HStack(spacing: 6) {
+            Text(item.title)
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            if let accuracy = entry?.tempoBestAccuracy {
+                Text("\(Int((accuracy * 100).rounded()))%")
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+
+            if entry?.stepCompleted == true {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .imageScale(.small)
+            }
+        }
+        .tag(index)
+        .help(item.detail)
+    }
+
+    // MARK: - Detail
+
+    private var detailTopBar: some View {
+        HStack {
+            Spacer()
+
+            Picker("Mode", selection: $model.practiceMode) {
+                ForEach(PracticeMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 150)
+        }
+        .padding(.horizontal, 32)
+        .padding(.top, 14)
+        .padding(.bottom, 2)
+    }
+
+    private var detail: some View {
         VStack(spacing: 0) {
-            topBar
+            detailTopBar
 
             GeometryReader { geometry in
                 let sheetWidth = min(max(geometry.size.width - 64, 360), 900)
@@ -543,78 +719,6 @@ struct ContentView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .background(
-            KeyboardMonitor(
-                onKeyDown: { model.simulatorKeyDown($0) },
-                onKeyUp: { model.simulatorKeyUp($0) },
-                onArrow: { model.moveCursor(by: $0) }
-            )
-            .frame(width: 0, height: 0)
-        )
-    }
-
-    private var tempoNoteColors: [Int: Color] {
-        guard model.practiceMode == .tempo else { return [:] }
-        let good = colorScheme == .dark
-            ? Color(red: 0.40, green: 0.85, blue: 0.52)
-            : Color(red: 0.13, green: 0.60, blue: 0.29)
-        let bad = colorScheme == .dark
-            ? Color(red: 1.0, green: 0.42, blue: 0.38)
-            : Color(red: 0.85, green: 0.20, blue: 0.18)
-
-        var colors: [Int: Color] = [:]
-        for (noteIndex, status) in model.tempoStatuses {
-            switch status {
-            case .hit:
-                colors[noteIndex] = good
-            case .missed:
-                colors[noteIndex] = bad
-            case .pending:
-                break
-            }
-        }
-        return colors
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 10) {
-                Image(systemName: "pianokeys")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("Pianoman")
-                        .font(.system(size: 24, weight: .bold, design: .rounded))
-                    Text("Learn piano, one note at a time")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
-            Spacer()
-
-            Picker("Mode", selection: $model.practiceMode) {
-                ForEach(PracticeMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 140)
-
-            Picker("Drill", selection: $model.drillIndex) {
-                ForEach(Array(model.drills.enumerated()), id: \.offset) { index, drill in
-                    Text(drill.title).tag(index)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 250)
-        }
-        .padding(.horizontal, 32)
-        .padding(.top, 20)
-        .padding(.bottom, 12)
     }
 
     private func drillHeader(width: CGFloat) -> some View {
@@ -632,18 +736,26 @@ struct ContentView: View {
             HStack(spacing: 6) {
                 chip(drill.clef.displayName)
                 chip(drill.timeSignature.display)
+
+                let entry = model.drillProgress(for: drill)
+                if entry?.stepCompleted == true {
+                    chip("Step ✓", tint: .green)
+                }
+                if let accuracy = entry?.tempoBestAccuracy {
+                    chip("Tempo \(Int((accuracy * 100).rounded()))%")
+                }
             }
         }
         .frame(width: width)
     }
 
-    private func chip(_ text: String) -> some View {
+    private func chip(_ text: String, tint: Color? = nil) -> some View {
         Text(text)
             .font(.caption.weight(.medium))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(tint ?? Color.secondary)
             .padding(.horizontal, 9)
             .padding(.vertical, 4)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .background(Capsule().fill((tint ?? Color.primary).opacity(tint == nil ? 0.06 : 0.14)))
     }
 
     private func inputPanel(width: CGFloat) -> some View {

@@ -16,9 +16,9 @@ struct PianomanApp: App {
     var body: some Scene {
         Window("Pianoman", id: "main") {
             ContentView()
-                .frame(minWidth: 760, minHeight: 440)
+                .frame(minWidth: 920, minHeight: 560)
         }
-        .defaultSize(width: 940, height: 600)
+        .defaultSize(width: 1180, height: 760)
         .windowResizability(.contentMinSize)
     }
 }

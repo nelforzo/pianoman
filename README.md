@@ -5,11 +5,11 @@ play, tells you whether you hit the right notes, and advances the sheet. Built t
 **Casio CDP-S110** (88 weighted keys, USB-MIDI) and to support **classical repertoire from freely
 available MIDI/MusicXML sources**.
 
-> Status: **step 4 done** — steps 1–3 plus tempo mode: a sample-accurate metronome with count-in
-> (`AVAudioPlayerNode`, host-time scheduling), a fixed note timeline at 40–160 BPM, ±220 ms pitch
-> matching, automatic audio-latency compensation plus a manual trim stepper, per-note green/red
-> live coloring, extra/missed detection, and an end-of-run summary (hits, accuracy, average timing
-> error, late/early tendency). Score import and the microphone fallback are still to come.
+> Status: **step 5 done** — steps 1–4 plus a curriculum library and saved progress: 12 authored
+> drills in 3 chapters (right hand C position, left hand C position in bass clef, 3/4 rhythm and
+> rests), a sidebar browser with per-drill completion marks and tempo best percentages, and
+> progress persisted to Application Support. Score import and the microphone fallback are still
+> to come.
 
 ## Quick start (no Xcode needed)
 
@@ -258,13 +258,40 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
 
 ## 6. Curriculum for a complete beginner
 
-The app should teach, not just grade. Short drills with pass criteria and spaced repetition:
+The app should teach, not just grade. Short drills with pass criteria and spaced repetition.
+
+### Implemented (step 5)
+
+**Chapter 1 — Right hand in C position** (treble, C4–G4, 4/4)
+- Five-finger walk — quarters, halves and a whole note
+- Slow climb — half notes
+- Steps and skips — intervals of a second and a third
+- Rest and breathe — quarter and half rests
+- C position review — mixed note values with a rest
+
+**Chapter 2 — Left hand in C position** (bass clef, C3–G3, 4/4)
+- Left hand walk — quarters, halves and a whole note
+- Left hand slow climb — half notes
+- Left hand steps and skips
+- Left hand rests
+
+**Chapter 3 — Rhythm and three-four**
+- Three-four waltz — right hand, 3/4 time
+- Three-four bass — left hand, 3/4 time
+- Longer phrase — right hand, eight measures
+
+Progress is saved per drill in `~/Library/Application Support/Pianoman/progress.json`:
+`stepCompleted`, best tempo accuracy/hits/total, and `lastPracticed`. The sidebar shows a green
+check for completed step-mode drills and the best tempo percentage; the drill header repeats them
+as chips.
+
+### Roadmap
 
 1. Keyboard geography, find C, finger numbers, hand position (no notation yet)
-2. Right hand, treble clef C-position (C4–G4), quarter/half notes, 4/4
-3. Left hand, bass clef C-position (C3–G3)
-4. Both hands, five-finger patterns, parallel and contrary motion
-5. Rhythm: clapping, eighth notes, rests, 3/4, metronome work
+2. ~~Right hand, treble clef C-position (C4–G4), quarter/half notes, 4/4~~ — done
+3. ~~Left hand, bass clef C-position (C3–G3)~~ — done
+4. Both hands, five-finger patterns, parallel and contrary motion (needs grand-staff support)
+5. Rhythm: clapping, eighth notes (needs beaming), rests, 3/4 (done), metronome work (done)
 6. Note-reading flashcards and interval recognition (timed, gets faster)
 7. Scales C/G/F, one octave → two, hands together; arpeggios; cadences
 8. Technique: Hanon-style five-finger drills, legato/staccato, dynamics
@@ -294,7 +321,10 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
    schedules all clicks sample-accurately against host time via `AVAudioPlayerNode`; audio output
    latency is added automatically and a ±150 ms trim stepper is available; per-note statuses drive
    green/red noteheads; summary reports hits, accuracy, mean error and late/early tendency).
-5. Drill library + first curriculum chapters; progress saved locally
+5. ~~Drill library + first curriculum chapters; progress saved locally~~ — **done** (12 drills in
+   3 chapters; `DrillLibrary.chapters`; sidebar browser; `ProgressStore` JSON at
+   `~/Library/Application Support/Pianoman/progress.json`; step completion and best tempo accuracy
+   per drill; rests are drawn as vector shapes because Apple Symbols lacks rest glyphs).
 6. MusicXML import (native parser + renderer for the subset, event extraction)
 7. MIDI import (quantize, tempo, hand split, simplified staff / note-lane view)
 8. Microphone fallback: monophonic first, then constrained candidate-template detection
