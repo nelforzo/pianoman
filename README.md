@@ -73,7 +73,7 @@ The app must also be usable **before the piano arrives** via a computer-keyboard
 | Microphone | `AVAudioEngine` input tap + Accelerate (vDSP) FFT; constrained detection |
 | MusicXML / MIDI files | `XMLDocument`/`XMLParser` → internal model; small SMF parser (or MIDIKit) |
 | Persistence | SwiftData or SQLite for progress/stats; JSON for drill definitions |
-| Packaging | Xcode app target, app sandbox, `NSMicrophoneUsageDescription`; ad-hoc/dev signing is enough locally |
+| Packaging | SwiftPM executable + `scripts/bundle.sh` → `build/Pianoman.app`; Info.plist with `NSMicrophoneUsageDescription`; ad-hoc `codesign` |
 
 ### The one real cost: notation rendering
 
@@ -90,11 +90,29 @@ macOS has no built-in score renderer, so a pure native app needs its own. Keep t
   `WKWebView` *only for the score pane*. Both keep the app itself native — but neither is needed
   for the MVP.
 
-### Environment note
+### Build without Xcode
 
-Full **Xcode** is required for an app target, permissions and signing; only the Command Line Tools
-are currently installed. (A SwiftPM executable can run a SwiftUI window without Xcode, but
-bundling, Info.plist and microphone permission want a real app target.)
+Only the Command Line Tools are installed, and that is enough — same convention as the other apps
+in `~/Developer` (Quilt: SwiftPM + `scripts/bundle.sh`; loom: `Makefile` + `swiftc`).
+
+- `Package.swift` (swift-tools 6.0, `.macOS(.v14)`), targets:
+  - `PianomanCore` — model, drill definitions, MusicXML/MIDI parsers, judging engine (unit-testable)
+  - `PianomanMedia` — CoreMIDI, `AVAudioEngine`/sampler, mic capture + detection
+  - `Pianoman` — SwiftUI executable (`@main` App; `NSPrincipalClass = NSApplication` in Info.plist)
+- Tests with `swift test` (Swift Testing). On a CLT-only machine the Testing macro plugin lives at
+  `/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing` and needs
+  `.unsafeFlags(["-plugin-path", …])` in the test targets, as Quilt does.
+- `./scripts/bundle.sh`:
+  1. `swift build -c release --product Pianoman`
+  2. assemble `build/Pianoman.app/Contents/{MacOS,Resources}`
+  3. write `Info.plist`: bundle id, `LSMinimumSystemVersion 14.0`, `NSPrincipalClass NSApplication`,
+     `LSApplicationCategoryType public.app-category.music`, **`NSMicrophoneUsageDescription`**,
+     optional document types for `.musicxml`/`.mxl`/`.mid`
+  4. copy the SoundFont (and any asset bundle) into `Resources`
+  5. `codesign --force --sign - build/Pianoman.app` (ad-hoc), `codesign --verify --strict`
+- `swift run Pianoman` for quick dev loops; `open build/Pianoman.app` for the real thing
+  (mic TCC prompts behave best when launched as a bundle).
+- `.gitignore`: `.build/`, `build/`, `.swiftpm/`, `.DS_Store`.
 
 ---
 
@@ -216,8 +234,9 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
 
 ## 7. MVP milestones
 
-1. Xcode project: SwiftUI app shell + native notation view; render an authored C-position drill
-   with cursor (start with the engraver subset needed for that drill, grow it as drills need it)
+1. SwiftPM package (`PianomanCore`/`PianomanMedia`/`Pianoman`) + `scripts/bundle.sh`; SwiftUI shell +
+   native notation view; render an authored C-position drill with cursor (start with the engraver
+   subset needed for that drill, grow it as drills need it)
 2. Input abstraction: computer-keyboard simulator + CoreMIDI listener (no piano needed to develop);
    route demo notes back out to the Casio
 3. Sound: AVAudioUnitSampler + bundled SoundFont; step-mode judging, correct/wrong feedback,
