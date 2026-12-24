@@ -5,11 +5,11 @@ play, tells you whether you hit the right notes, and advances the sheet. Built t
 **Casio CDP-S110** (88 weighted keys, USB-MIDI) and to support **classical repertoire from freely
 available MIDI/MusicXML sources**.
 
-> Status: **step 3 done** — steps 1–2 plus audio and step-mode judging: piano tones through
-> `AVAudioUnitSampler` (system General MIDI DLS bank), correct notes advance the cursor, wrong
-> notes flash red on the sheet and on-screen keyboard with "Heard X — play Y" feedback, "Hear it"
-> plays the expected note, and finishing a drill shows a completed state with Restart. Tempo mode,
-> score import and the microphone fallback are still to come.
+> Status: **step 4 done** — steps 1–3 plus tempo mode: a sample-accurate metronome with count-in
+> (`AVAudioPlayerNode`, host-time scheduling), a fixed note timeline at 40–160 BPM, ±220 ms pitch
+> matching, automatic audio-latency compensation plus a manual trim stepper, per-note green/red
+> live coloring, extra/missed detection, and an end-of-run summary (hits, accuracy, average timing
+> error, late/early tendency). Score import and the microphone fallback are still to come.
 
 ## Quick start (no Xcode needed)
 
@@ -20,6 +20,9 @@ swift run Pianoman                      # dev run
 
 # render the sheet to a PNG without opening a window (dev aid)
 swift run Pianoman --snapshot /tmp/sheet.png [--width 900] [--drill 1] [--cursor 4]
+
+# dev launch flags: open straight into tempo mode / start the count-in
+open build/Pianoman.app --args --mode tempo --bpm 120 --start-tempo
 ```
 
 ---
@@ -237,9 +240,15 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
 - **Sound:** `PianoSampler` uses `AVAudioEngine` + `AVAudioUnitSampler` with the system DLS bank;
   simulated keys and hints sound through the Mac, real Casio input relies on the piano's own
   sound, and any connected MIDI destination also receives hint notes.
-- **Tempo mode (next):** metronome or backing track runs; score pitch accuracy and timing with
-  generous tolerances (~±200 ms) plus latency calibration; never stalls. Chords match as an
-  unordered pitch set within a window.
+- **Tempo mode (implemented):** one measure of count-in clicks, then the drill runs at the chosen
+  BPM (40–160). Each note has a target time = count-in end + global beat × 60/BPM + latency offset;
+  a played note within ±220 ms of a pending target with the same pitch is a hit (nearest pending
+  target wins; error recorded signed). Anything else is an *extra* note; pending notes whose window
+  passes become *missed*. The sheet updates live (hit = green, missed = red, upcoming = accent
+  cursor), the feedback line shows timing ("on time" / "+18 ms late" / "−12 ms early") and extra
+  notes flash the key red, and the finish line reports hits/total, accuracy, avg timing and
+  late/early tendency. Latency compensation = device output latency (`AVAudioIONode
+  presentationLatency`) + manual trim. Chords are not in the model yet (single pitch per event).
 - **Hands separately / together**, slow tempo, loop a bar, show note names toggle, fingering hints,
   count-in.
 - Error classes tracked per note: wrong, missed, extra, late, early → weak-spot review and spaced
@@ -280,7 +289,11 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
    advance~~ — **done** (`PianomanMedia.PianoSampler` loads the system
    `gs_instruments.dls` bank, GM program 0; `PianomanCore.StepPractice` is the pure judging state
    machine). Simulated keys and "Hear it" sound through the app; real MIDI input is not doubled.
-4. Tempo mode: metronome/backing track, latency calibration, ±200 ms tolerance, accuracy stats
+4. ~~Tempo mode: metronome, latency calibration, ±220 ms tolerance, accuracy stats~~ — **done**
+   (`PianomanCore.TempoPractice` timeline/judging state machine, unit-tested; `PianoSampler`
+   schedules all clicks sample-accurately against host time via `AVAudioPlayerNode`; audio output
+   latency is added automatically and a ±150 ms trim stepper is available; per-note statuses drive
+   green/red noteheads; summary reports hits, accuracy, mean error and late/early tendency).
 5. Drill library + first curriculum chapters; progress saved locally
 6. MusicXML import (native parser + renderer for the subset, event extraction)
 7. MIDI import (quantize, tempo, hand split, simplified staff / note-lane view)

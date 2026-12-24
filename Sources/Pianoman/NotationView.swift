@@ -37,9 +37,12 @@ enum PracticeCursorState {
 /// A paper card containing the engraved drill.
 struct NotationSheet: View {
     let drill: Drill
-    let cursorIndex: Int
+    let cursorIndex: Int?
     let maxWidth: CGFloat
     var cursorState: PracticeCursorState = .normal
+    /// Optional per-note colour overrides keyed by drill-note index (tempo
+    /// mode uses green for hits and red for misses).
+    var noteColors: [Int: Color] = [:]
 
     @Environment(\.colorScheme) private var colorScheme
     private let padding: CGFloat = 20
@@ -71,6 +74,7 @@ struct NotationSheet: View {
                     layout: layout,
                     cursorIndex: cursorIndex,
                     cursorColor: cursorColor,
+                    noteColors: noteColors,
                     palette: palette
                 )
             }
@@ -91,8 +95,9 @@ enum NotationRenderer {
     static func draw(
         _ context: inout GraphicsContext,
         layout: NotationLayout,
-        cursorIndex: Int,
+        cursorIndex: Int?,
         cursorColor: Color,
+        noteColors: [Int: Color],
         palette: NotationPalette
     ) {
         let m = layout.metrics
@@ -179,6 +184,7 @@ enum NotationRenderer {
                         metrics: m,
                         cursorIndex: cursorIndex,
                         cursorColor: cursorColor,
+                        noteColors: noteColors,
                         palette: palette
                     )
                 }
@@ -191,12 +197,13 @@ enum NotationRenderer {
         noteLayout: NotationLayout.NoteLayout,
         system: NotationLayout.SystemLayout,
         metrics m: NotationMetrics,
-        cursorIndex: Int,
+        cursorIndex: Int?,
         cursorColor: Color,
+        noteColors: [Int: Color],
         palette: NotationPalette
     ) {
         let isCursor = noteLayout.noteIndex == cursorIndex
-        let ink = isCursor ? cursorColor : palette.ink
+        let ink = isCursor ? cursorColor : (noteColors[noteLayout.noteIndex] ?? palette.ink)
         let center = noteLayout.center
         let note = noteLayout.note.note
 

@@ -1,8 +1,32 @@
 import Combine
 import Foundation
+import QuartzCore
 import SwiftUI
 import PianomanCore
 import PianomanMedia
+
+enum PracticeMode: String, CaseIterable, Identifiable {
+    case step
+    case tempo
+
+    var id: String { rawValue }
+    var title: String { self == .step ? "Step" : "Tempo" }
+}
+
+enum TempoPhase: Equatable {
+    case idle
+    case countIn
+    case running
+    case finished
+
+    var isActive: Bool { self == .countIn || self == .running }
+}
+
+struct TempoMessage: Equatable {
+    let text: String
+    let isError: Bool
+    var wrongMidiNote: Int? = nil
+}
 
 enum SessionFeedback: Equatable {
     case none
@@ -11,9 +35,9 @@ enum SessionFeedback: Equatable {
     case completed
 }
 
-/// Holds the drill, step-mode practice state, live input and audio. A plain
-/// `ObservableObject` (not `@State`-based) because the Command Line Tools SDK
-/// does not ship the SwiftUI macro plugin.
+/// Holds the drill, practice state (step or tempo mode), live input and audio.
+/// A plain `ObservableObject` (not `@State`-based) because the Command Line
+/// Tools SDK does not ship the SwiftUI macro plugin.
 @MainActor
 final class SessionModel: ObservableObject {
     let drills = DrillLibrary.all
@@ -22,12 +46,39 @@ final class SessionModel: ObservableObject {
         didSet {
             guard drillIndex != oldValue, drills.indices.contains(drillIndex) else { return }
             resetPractice()
+            stopTempo()
         }
     }
 
+    @Published var practiceMode: PracticeMode = .step {
+        didSet {
+            guard practiceMode != oldValue else { return }
+            stopTempo()
+            cancelTransientFeedback()
+            feedback = .none
+        }
+    }
+
+    // Step mode
     @Published private(set) var cursorIndex = 0
     @Published private(set) var completed = false
     @Published private(set) var feedback: SessionFeedback = .none
+
+    // Tempo mode
+    @Published var tempoBPM: Double = 72 {
+        didSet {
+            let clamped = min(max(tempoBPM, 40), 160)
+            if tempoBPM != clamped {
+                tempoBPM = clamped
+            }
+        }
+    }
+    @Published var latencyTrimMs: Double = 0
+    @Published private(set) var tempoPhase: TempoPhase = .idle
+    @Published private(set) var tempoStatuses: [Int: TempoNoteStatus] = [:]
+    @Published private(set) var tempoCursorNoteIndex: Int?
+    @Published private(set) var tempoMessage: TempoMessage?
+    @Published private(set) var tempoSummary: TempoSummary?
 
     // Live input
     @Published private(set) var pressedNotes: Set<Int> = []
@@ -37,8 +88,12 @@ final class SessionModel: ObservableObject {
     @Published private(set) var midiAvailable = false
     @Published private(set) var audioAvailable = true
     @Published private(set) var audioIssue: String?
+    @Published private(set) var automaticLatency: TimeInterval = 0
 
     private var practice: StepPractice
+    private var tempoPractice: TempoPractice?
+    private var tempoTask: Task<Void, Never>?
+    private var tempoMessageTask: Task<Void, Never>?
     private var midiNotes: Set<Int> = []
     private var simulatorNotes: Set<Int> = []
     private let midi = MIDIService()
@@ -51,6 +106,7 @@ final class SessionModel: ObservableObject {
 
         audioAvailable = sampler.ensureRunning()
         audioIssue = sampler.loadError
+        automaticLatency = sampler.outputLatency
 
         midi.setEventHandler { [weak self] event in
             Task { @MainActor [weak self] in
@@ -69,6 +125,23 @@ final class SessionModel: ObservableObject {
             }
         }
         midiAvailable = midi.start()
+
+        applyDevLaunchArguments()
+    }
+
+    /// Dev-only launch flags (used for automated screenshots/checks):
+    /// `--mode tempo`, `--bpm 100`, `--start-tempo`.
+    private func applyDevLaunchArguments() {
+        let args = CommandLine.arguments
+        if let index = args.firstIndex(of: "--mode"), index + 1 < args.count, args[index + 1] == "tempo" {
+            practiceMode = .tempo
+        }
+        if let index = args.firstIndex(of: "--bpm"), index + 1 < args.count, let value = Double(args[index + 1]) {
+            tempoBPM = value
+        }
+        if args.contains("--start-tempo") {
+            startTempo()
+        }
     }
 
     deinit {
@@ -90,10 +163,30 @@ final class SessionModel: ObservableObject {
     }
 
     var wrongNotes: Set<Int> {
+        if practiceMode == .tempo {
+            if let note = tempoMessage?.wrongMidiNote {
+                return [note]
+            }
+            return []
+        }
         if case .wrong(let playedMidi, _, _, _) = feedback {
             return [playedMidi]
         }
         return []
+    }
+
+    var countInBeats: Int {
+        max(1, Int(drill.timeSignature.beatsPerMeasure.rounded()))
+    }
+
+    var effectiveLatency: TimeInterval {
+        automaticLatency + latencyTrimMs / 1000.0
+    }
+
+    var tempoNextNoteName: String? {
+        guard let index = tempoCursorNoteIndex,
+              drill.notes.indices.contains(index) else { return nil }
+        return drill.notes[index].note.pitch?.displayName
     }
 
     var inputStatusText: String {
@@ -115,9 +208,10 @@ final class SessionModel: ObservableObject {
         return "\(lastEvent.pitch.displayName) · vel \(lastEvent.velocity)"
     }
 
-    // MARK: - Navigation / practice controls
+    // MARK: - Step-mode controls
 
     func moveCursor(by delta: Int) {
+        guard practiceMode == .step else { return }
         practice.moveCursor(by: delta)
         syncFromPractice()
         cancelTransientFeedback()
@@ -125,6 +219,7 @@ final class SessionModel: ObservableObject {
     }
 
     func restart() {
+        guard practiceMode == .step else { return }
         practice.restart()
         syncFromPractice()
         cancelTransientFeedback()
@@ -132,12 +227,110 @@ final class SessionModel: ObservableObject {
     }
 
     func playHint() {
-        guard let midiNote = practice.expectedMidiNote else { return }
+        guard practiceMode == .step, let midiNote = practice.expectedMidiNote else { return }
         sampler.playNote(midiNote: midiNote, velocity: 90, duration: 0.7)
         midi.sendNoteOn(midiNote: midiNote, velocity: 90)
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(0.7))
             self?.midi.sendNoteOff(midiNote: midiNote)
+        }
+    }
+
+    // MARK: - Tempo-mode controls
+
+    func startTempo() {
+        guard practiceMode == .tempo else { return }
+        stopTempo()
+
+        let now = CACurrentMediaTime()
+        let leadIn = 0.8
+        let start = now + leadIn
+        let session = TempoPractice(
+            drill: drill,
+            bpm: tempoBPM,
+            startTime: start,
+            tolerance: 0.22,
+            latencyOffset: effectiveLatency,
+            countInBeats: countInBeats
+        )
+
+        tempoPractice = session
+        tempoStatuses = session.statusByNoteIndex
+        tempoCursorNoteIndex = session.nextPendingTarget?.noteIndex
+        tempoSummary = nil
+        tempoMessage = nil
+        tempoPhase = .countIn
+        sampler.scheduleClicks(session.clicks, referenceNow: now)
+        startTempoLoop()
+    }
+
+    func stopTempo() {
+        tempoTask?.cancel()
+        tempoTask = nil
+        tempoMessageTask?.cancel()
+        tempoMessageTask = nil
+        sampler.stopClicks()
+        tempoPractice = nil
+        tempoStatuses = [:]
+        tempoCursorNoteIndex = nil
+        tempoMessage = nil
+        tempoSummary = nil
+        tempoPhase = .idle
+    }
+
+    private func startTempoLoop() {
+        tempoTask?.cancel()
+        tempoTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                self?.tickTempo()
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+        }
+    }
+
+    private func tickTempo() {
+        guard var session = tempoPractice else { return }
+        let now = CACurrentMediaTime()
+        let changed = session.update(now: now)
+        tempoPractice = session
+        if changed {
+            tempoStatuses = session.statusByNoteIndex
+        }
+        let next = session.nextPendingTarget?.noteIndex
+        if next != tempoCursorNoteIndex {
+            tempoCursorNoteIndex = next
+        }
+
+        if session.isComplete(at: now) {
+            finishTempo(with: session)
+        } else if now >= session.musicStartTime, tempoPhase == .countIn {
+            tempoPhase = .running
+        }
+    }
+
+    private func finishTempo(with session: TempoPractice) {
+        tempoTask?.cancel()
+        tempoTask = nil
+        tempoMessageTask?.cancel()
+        tempoMessageTask = nil
+        sampler.stopClicks()
+        tempoPractice = session
+        tempoStatuses = session.statusByNoteIndex
+        tempoCursorNoteIndex = nil
+        tempoMessage = nil
+        tempoSummary = session.summary
+        tempoPhase = .finished
+    }
+
+    private func setTempoMessage(_ message: TempoMessage, clearAfter seconds: TimeInterval) {
+        tempoMessageTask?.cancel()
+        tempoMessage = message
+        tempoMessageTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !Task.isCancelled else { return }
+            if self.tempoMessage == message {
+                self.tempoMessage = nil
+            }
         }
     }
 
@@ -203,6 +396,15 @@ final class SessionModel: ObservableObject {
         guard event.kind == .noteOn else { return }
         lastEvent = event
 
+        switch practiceMode {
+        case .step:
+            handleStep(event)
+        case .tempo:
+            handleTempo(event)
+        }
+    }
+
+    private func handleStep(_ event: NoteInputEvent) {
         switch practice.handle(event) {
         case .ignored:
             break
@@ -226,6 +428,47 @@ final class SessionModel: ObservableObject {
                     expectedName: Pitch.fromMIDI(expected).displayName
                 ),
                 clearAfter: 1.6
+            )
+        }
+    }
+
+    private func handleTempo(_ event: NoteInputEvent) {
+        guard tempoPhase.isActive, var session = tempoPractice else { return }
+        let now = CACurrentMediaTime()
+        let outcome = session.handle(event, at: now)
+        tempoPractice = session
+        tempoStatuses = session.statusByNoteIndex
+
+        let next = session.nextPendingTarget?.noteIndex
+        if next != tempoCursorNoteIndex {
+            tempoCursorNoteIndex = next
+        }
+
+        switch outcome {
+        case .ignored:
+            break
+        case .hit(_, let error):
+            let ms = Int((error * 1000).rounded())
+            let timing: String
+            if abs(ms) < 15 {
+                timing = "on time"
+            } else if ms > 0 {
+                timing = "+\(ms) ms late"
+            } else {
+                timing = "\(ms) ms early"
+            }
+            setTempoMessage(
+                TempoMessage(text: "✓ \(event.pitch.displayName) — \(timing)", isError: false),
+                clearAfter: 0.9
+            )
+        case .extra(let midi, _):
+            setTempoMessage(
+                TempoMessage(
+                    text: "✗ Extra note: \(Pitch.fromMIDI(midi).displayName)",
+                    isError: true,
+                    wrongMidiNote: midi
+                ),
+                clearAfter: 1.1
             )
         }
     }
@@ -262,6 +505,7 @@ final class SessionModel: ObservableObject {
 
 struct ContentView: View {
     @StateObject private var model = SessionModel()
+    @Environment(\.colorScheme) private var colorScheme
 
     private var drill: Drill { model.drill }
 
@@ -277,12 +521,20 @@ struct ContentView: View {
                         drillHeader(width: sheetWidth)
                         NotationSheet(
                             drill: drill,
-                            cursorIndex: model.cursorIndex,
+                            cursorIndex: model.practiceMode == .tempo
+                                ? model.tempoCursorNoteIndex
+                                : model.cursorIndex,
                             maxWidth: sheetWidth,
-                            cursorState: model.cursorState
+                            cursorState: model.practiceMode == .tempo ? .normal : model.cursorState,
+                            noteColors: tempoNoteColors
                         )
                         inputPanel(width: sheetWidth)
-                        controls(width: sheetWidth)
+
+                        if model.practiceMode == .step {
+                            controls(width: sheetWidth)
+                        } else {
+                            tempoControls(width: sheetWidth)
+                        }
                     }
                     .padding(.top, 6)
                     .padding(.bottom, 28)
@@ -301,8 +553,31 @@ struct ContentView: View {
         )
     }
 
+    private var tempoNoteColors: [Int: Color] {
+        guard model.practiceMode == .tempo else { return [:] }
+        let good = colorScheme == .dark
+            ? Color(red: 0.40, green: 0.85, blue: 0.52)
+            : Color(red: 0.13, green: 0.60, blue: 0.29)
+        let bad = colorScheme == .dark
+            ? Color(red: 1.0, green: 0.42, blue: 0.38)
+            : Color(red: 0.85, green: 0.20, blue: 0.18)
+
+        var colors: [Int: Color] = [:]
+        for (noteIndex, status) in model.tempoStatuses {
+            switch status {
+            case .hit:
+                colors[noteIndex] = good
+            case .missed:
+                colors[noteIndex] = bad
+            case .pending:
+                break
+            }
+        }
+        return colors
+    }
+
     private var topBar: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "pianokeys")
                     .font(.system(size: 22, weight: .semibold))
@@ -319,6 +594,15 @@ struct ContentView: View {
 
             Spacer()
 
+            Picker("Mode", selection: $model.practiceMode) {
+                ForEach(PracticeMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 140)
+
             Picker("Drill", selection: $model.drillIndex) {
                 ForEach(Array(model.drills.enumerated()), id: \.offset) { index, drill in
                     Text(drill.title).tag(index)
@@ -326,7 +610,7 @@ struct ContentView: View {
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 300)
+            .frame(width: 250)
         }
         .padding(.horizontal, 32)
         .padding(.top, 20)
@@ -481,5 +765,117 @@ struct ContentView: View {
                 .font(.callout.weight(.semibold))
                 .foregroundStyle(.green)
         }
+    }
+
+    // MARK: - Tempo mode controls
+
+    private func tempoControls(width: CGFloat) -> some View {
+        let active = model.tempoPhase.isActive
+
+        return VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                Button {
+                    if active {
+                        model.stopTempo()
+                    } else {
+                        model.startTempo()
+                    }
+                } label: {
+                    Label(
+                        active ? "Stop" : (model.tempoPhase == .finished ? "Play again" : "Start"),
+                        systemImage: active ? "stop.fill" : "play.fill"
+                    )
+                }
+                .buttonStyle(.borderedProminent)
+
+                HStack(spacing: 6) {
+                    Text("\(Int(model.tempoBPM)) BPM")
+                        .font(.callout.weight(.semibold))
+                        .monospacedDigit()
+                        .frame(width: 64, alignment: .leading)
+                    Slider(value: $model.tempoBPM, in: 40...160, step: 1)
+                        .frame(width: 150)
+                }
+                .disabled(active)
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Text("Latency trim \(signedMs(model.latencyTrimMs))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                    Stepper("", value: $model.latencyTrimMs, in: -150...150, step: 5)
+                        .labelsHidden()
+                }
+                .disabled(active)
+            }
+            .frame(width: width)
+
+            tempoStatusLine
+                .multilineTextAlignment(.center)
+                .frame(width: width)
+        }
+        .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private var tempoStatusLine: some View {
+        switch model.tempoPhase {
+        case .idle:
+            Text("Start for a \(model.countInBeats)-beat count-in at \(Int(model.tempoBPM)) BPM · latency \(signedMs(model.effectiveLatency * 1000))")
+                .font(.callout.weight(.medium))
+                .foregroundStyle(.secondary)
+        case .countIn:
+            Text("Count-in… get ready")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.orange)
+        case .running:
+            if let message = model.tempoMessage {
+                Text(message.text)
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(message.isError ? .red : .green)
+            } else if let next = model.tempoNextNoteName {
+                Text("Play along — next: \(next)")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("Play along")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+        case .finished:
+            if let summary = model.tempoSummary {
+                Text(summaryText(summary))
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(summary.isPerfect ? .green : .primary)
+            } else {
+                Text("Finished")
+            }
+        }
+    }
+
+    private func summaryText(_ summary: TempoSummary) -> String {
+        var parts: [String] = [
+            "\(summary.hits) / \(summary.totalNotes) notes (\(Int((summary.accuracy * 100).rounded()))%)",
+        ]
+        if let meanAbsolute = summary.meanAbsoluteError {
+            parts.append(String(format: "avg timing ±%.0f ms", meanAbsolute * 1000))
+        }
+        if let mean = summary.meanError, abs(mean) >= 0.005 {
+            parts.append(mean > 0 ? "tends late" : "tends early")
+        }
+        if summary.extras > 0 {
+            parts.append("\(summary.extras) extra")
+        }
+        if summary.missed > 0 {
+            parts.append("\(summary.missed) missed")
+        }
+        return (summary.isPerfect ? "✓ " : "") + parts.joined(separator: " · ")
+    }
+
+    private func signedMs(_ ms: Double) -> String {
+        let value = Int(ms.rounded())
+        return value > 0 ? "+\(value) ms" : "\(value) ms"
     }
 }
