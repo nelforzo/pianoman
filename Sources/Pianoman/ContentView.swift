@@ -707,6 +707,9 @@ struct ContentView: View {
                 model.importError = error.localizedDescription
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .pianomanImportScore)) { _ in
+            model.isShowingImporter = true
+        }
         .alert("Import failed", isPresented: importErrorPresented) {
             Button("OK") { model.importError = nil }
         } message: {

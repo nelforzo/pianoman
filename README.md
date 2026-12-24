@@ -245,15 +245,24 @@ MusicXML (both normalize to the same event list) is the better companion format.
 
 | Source | Format | Notes |
 | --- | --- | --- |
-| **Mutopia Project** (mutopiaproject.org) | PDF, MIDI, LilyPond source | Public-domain / CC editions; clean licensing |
-| **OpenScore** (musescore.com/openscore, github.com/OpenScore) | MusicXML | Public-domain scores, CC0 / CC-BY; good hand separation |
+| [**Piano MIDI**](https://www.piano-midi.de/) | MIDI, PDF | High-quality classical piano MIDI; public-domain repertoire |
+| [**Kunst der Fuge**](https://www.kunstderfuge.com/) | MIDI | Large classical MIDI archive; quality and licensing vary — vet before using |
+| [**Classical Archives**](https://www.classicalarchives.com/) | MIDI, streaming | Established classical catalogue; MIDI downloads may need an account |
+| [**Mutopia Project**](https://www.mutopiaproject.org/) | PDF, MIDI, LilyPond source | Public-domain / CC editions; clean licensing |
+| [**BitMidi**](https://bitmidi.com/) | MIDI | Free general/popular MIDI archive (film, games, pop, …); user-uploaded |
+| [**MIDIWorld**](https://www.midiworld.com/) | MIDI | Classical, pop, rock and jazz MIDI files |
+| [**FreeMIDI**](https://freemidi.org/) | MIDI | Contemporary/pop/rock MIDI files; licensing varies |
+| [**MuseScore**](https://musescore.com/) | MusicXML, MIDI export | Huge catalogue of classical and contemporary arrangements; check each score's licence |
+| [**OpenScore**](https://github.com/OpenScore) ([musescore.com/openscore](https://musescore.com/openscore)) | MusicXML | Public-domain scores, CC0 / CC-BY; good hand separation |
+| [**IMSLP**](https://imslp.org/) | PDF | Public-domain editions; needs OMR (e.g. Audiveris) to become playable — error-prone |
 | **PDMX dataset** | MusicXML (~250k) | Large public-domain MusicXML collection; noisy, filter before use |
-| **IMSLP** | PDF | Public-domain editions; needs OMR (e.g. Audiveris) to become playable — error-prone |
-| **MuseScore.com** | MusicXML export | Huge catalogue; check each score's licence; fine for personal use |
-| **Kunst der Fuge / Classical MIDI archives** | MIDI | Performance-oriented MIDIs; quality and licensing vary — vet before using |
-| **abcnotation.com** | ABC | Mostly folk/traditional; easy text authoring |
+| [**abcnotation.com**](https://abcnotation.com/) | ABC | Mostly folk/traditional; easy text authoring |
 | **music21 corpus** (Bach chorales…) | Python objects/MIDI | Useful for testing algorithms |
 | **MAESTRO / ASAP** | MIDI performances + alignments | Research datasets (non-commercial licences); good for stress-testing |
+
+The app's **Find Music** menu opens these sites in your browser (grouped into Classical MIDI,
+Contemporary & General MIDI, and Scores & MusicXML), plus **Import Score…** (⌘I). Imported files
+are copied into the app's library, so downloads can be deleted afterwards.
 
 Legal note: a public-domain *composition* does not make a modern *engraving or recording* public
 domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/CC-BY sources.
