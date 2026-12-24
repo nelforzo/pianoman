@@ -47,25 +47,37 @@ avoided almost entirely by using MIDI.
 - Bundled sustain pedal (basic on/off switch) sends CC64 over USB — enough for sustain judging.
 - No Bluetooth on the S110 (irrelevant; wired MIDI is lower latency anyway). Verify at purchase.
 - Modest speakers/tones — plan on headphones and the app's own playback.
+- **USB is MIDI-only; connecting it does not mute or replace the piano's sound.** The internal
+  speakers and headphone jack keep working. The Mac receives note/velocity/pedal data and no audio,
+  so it cannot record the piano's sound over USB (that is what mic mode is for).
+- **MIDI is bidirectional:** the app can also *send* notes to the Casio, so demos, count-ins and
+  backing tracks can sound through the piano itself while your playing comes back to the Mac.
+- Practical setup: headphones or speakers on the Casio, app UI on the MacBook, one USB cable.
 
 The app must also be usable **before the piano arrives** via a computer-keyboard simulator
 (`A W S E D F T G Y H U J` → C4…B4).
 
 ---
 
-## 3. Platform: web app, not native
+## 3. Platform: web core, wrapped as a Mac app
 
-**Decision: web app (PWA), Chrome/Edge on macOS as the primary target.**
+**Target: MacBook only (no iPad).** The functionality is identical in a browser and a native shell, so
+the decision is about packaging and effort.
 
 - The notation ecosystem (OSMD, VexFlow, abcjs) is JavaScript; native macOS has no score
-  renderer, so a native app would embed a web view anyway.
-- Web MIDI, Web Audio, `getUserMedia` + AudioWorklet cover everything needed.
-  (Safari's Web MIDI support is the weak spot; Chromium is reliable.)
-- Fast iteration, works on iPad at the piano, easy to run locally.
-- Later, wrap the same UI with **Tauri** for a double-clickable `.app` (Rust side can also use
-  `midir` if Web MIDI is ever limiting).
+  renderer. A fully native Swift app would have to build its own engraver or embed a web view
+  anyway.
+- Web MIDI, Web Audio, `getUserMedia` + AudioWorklet cover everything needed on macOS in
+  Chrome/Edge (Safari's Web MIDI support is the weak spot).
+- **Plan:** develop and use it in Chrome on the MacBook first; then wrap the same UI with
+  **Tauri** for a real double-clickable `.app` (small bundle; Rust side can use CoreMIDI via
+  `midir` and CoreAudio via `cpal` if Web MIDI/Web Audio is ever limiting).
+- Full SwiftUI + AVAudioEngine + CoreMIDI is the alternative if the no-browser feel matters more
+  than development time — costs weeks on notation before the first playable drill, and is not
+  needed for the learning goal.
 
-Stack: Vite + TypeScript + React, VexFlow + OSMD, `@tonejs/midi`, Web MIDI API, AudioWorklet.
+Stack: Vite + TypeScript + React, VexFlow + OSMD, `@tonejs/midi`, Web MIDI API, AudioWorklet;
+Tauri wrapper after the MVP.
 
 ---
 
@@ -185,6 +197,7 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
 ## 7. MVP milestones
 
 1. Vite + TS + React scaffold; render an authored C-position drill with VexFlow + cursor
+   (dev/use target: Chrome on the MacBook; Tauri `.app` wrap after MVP)
 2. Input abstraction: computer-keyboard simulator + Web MIDI listener (no piano needed to develop)
 3. Step-mode judging, correct/wrong feedback, cursor advance; then tempo mode
 4. Drill library + first curriculum chapters; progress saved locally
