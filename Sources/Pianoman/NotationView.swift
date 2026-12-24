@@ -34,6 +34,25 @@ enum PracticeCursorState {
     case completed
 }
 
+func practiceCursorColor(
+    state: PracticeCursorState,
+    palette: NotationPalette,
+    colorScheme: ColorScheme
+) -> Color {
+    switch state {
+    case .normal:
+        palette.accent
+    case .wrong:
+        colorScheme == .dark
+            ? Color(red: 1.0, green: 0.42, blue: 0.38)
+            : Color(red: 0.85, green: 0.20, blue: 0.18)
+    case .completed:
+        colorScheme == .dark
+            ? Color(red: 0.40, green: 0.85, blue: 0.52)
+            : Color(red: 0.13, green: 0.60, blue: 0.29)
+    }
+}
+
 /// A paper card containing the engraved drill.
 struct NotationSheet: View {
     let drill: Drill
@@ -51,18 +70,11 @@ struct NotationSheet: View {
         let palette = NotationPalette(colorScheme: colorScheme)
         let pageWidth = max(maxWidth - padding * 2, 300)
         let layout = NotationLayout(drill: drill, pageWidth: pageWidth)
-        let cursorColor: Color = switch cursorState {
-        case .normal:
-            palette.accent
-        case .wrong:
-            colorScheme == .dark
-                ? Color(red: 1.0, green: 0.42, blue: 0.38)
-                : Color(red: 0.85, green: 0.20, blue: 0.18)
-        case .completed:
-            colorScheme == .dark
-                ? Color(red: 0.40, green: 0.85, blue: 0.52)
-                : Color(red: 0.13, green: 0.60, blue: 0.29)
-        }
+        let cursorColor = practiceCursorColor(
+            state: cursorState,
+            palette: palette,
+            colorScheme: colorScheme
+        )
 
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 18, style: .continuous)

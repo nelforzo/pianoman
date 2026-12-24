@@ -14,6 +14,14 @@ enum PracticeMode: String, CaseIterable, Identifiable {
     var title: String { self == .step ? "Step" : "Tempo" }
 }
 
+enum ScoreViewMode: String, CaseIterable, Identifiable {
+    case staff
+    case lane
+
+    var id: String { rawValue }
+    var title: String { self == .staff ? "Staff" : "Lane" }
+}
+
 enum TempoPhase: Equatable {
     case idle
     case countIn
@@ -82,6 +90,34 @@ final class SessionModel: ObservableObject {
         }
     }
 
+    @Published var viewMode: ScoreViewMode = .staff
+
+    @Published var midiHandSplit: MIDIHandSplit = .automatic {
+        didSet {
+            guard midiHandSplit != oldValue else { return }
+            UserDefaults.standard.set(Self.midiSplitPersistedValue(midiHandSplit), forKey: Self.midiSplitDefaultsKey)
+            reloadImportedDrills()
+        }
+    }
+
+    private static let midiSplitDefaultsKey = "Pianoman.midiHandSplit"
+
+    private static func midiSplitPersistedValue(_ split: MIDIHandSplit) -> Int {
+        switch split {
+        case .automatic: 0
+        case .pitch(let pitch): pitch
+        }
+    }
+
+    private static func loadMIDIHandSplit() -> MIDIHandSplit {
+        switch UserDefaults.standard.integer(forKey: midiSplitDefaultsKey) {
+        case 48: .pitch(48)
+        case 60: .pitch(60)
+        case 72: .pitch(72)
+        default: .automatic
+        }
+    }
+
     // Step mode
     @Published private(set) var cursorIndex = 0
     @Published private(set) var completed = false
@@ -133,7 +169,8 @@ final class SessionModel: ObservableObject {
         practice = StepPractice(drill: DrillLibrary.all[0])
         cursorIndex = practice.cursorIndex
         progress = progressStore.load()
-        importedDrills = importedStore.loadAll()
+        midiHandSplit = Self.loadMIDIHandSplit()
+        importedDrills = importedStore.loadAll(midiOptions: MIDIImportOptions(handSplit: midiHandSplit))
 
         audioAvailable = sampler.ensureRunning()
         audioIssue = sampler.loadError
@@ -169,6 +206,9 @@ final class SessionModel: ObservableObject {
         }
         if let index = args.firstIndex(of: "--bpm"), index + 1 < args.count, let value = Double(args[index + 1]) {
             tempoBPM = value
+        }
+        if let index = args.firstIndex(of: "--view"), index + 1 < args.count {
+            viewMode = args[index + 1] == "lane" ? .lane : .staff
         }
         if args.contains("--start-tempo") {
             startTempo()
@@ -248,6 +288,10 @@ final class SessionModel: ObservableObject {
 
     // MARK: - MusicXML import
 
+    private var midiImportOptions: MIDIImportOptions {
+        MIDIImportOptions(handSplit: midiHandSplit)
+    }
+
     func importMusicXMLFiles(_ urls: [URL]) {
         var firstImportedID: String?
         var errors: [String] = []
@@ -258,7 +302,7 @@ final class SessionModel: ObservableObject {
                 if didAccess { url.stopAccessingSecurityScopedResource() }
             }
             do {
-                let created = try importedStore.importFile(at: url)
+                let created = try importedStore.importFile(at: url, midiOptions: midiImportOptions)
                 if firstImportedID == nil {
                     firstImportedID = created.first?.id
                 }
@@ -267,12 +311,27 @@ final class SessionModel: ObservableObject {
             }
         }
 
-        importedDrills = importedStore.loadAll()
-        if let firstImportedID,
-           let index = drills.firstIndex(where: { $0.id == firstImportedID }) {
-            drillIndex = index
-        }
+        reloadImportedDrills(selecting: firstImportedID)
         importError = errors.isEmpty ? nil : errors.joined(separator: "\n")
+    }
+
+    /// Re-parses the imported library (e.g. after changing MIDI split options)
+    /// and keeps the current selection when possible.
+    private func reloadImportedDrills(selecting explicitID: String? = nil) {
+        let previousID = drills.indices.contains(drillIndex) ? drills[drillIndex].id : nil
+        importedDrills = importedStore.loadAll(midiOptions: midiImportOptions)
+
+        let all = drills
+        let targetID = explicitID ?? previousID
+        if let targetID, let index = all.firstIndex(where: { $0.id == targetID }) {
+            if index != drillIndex {
+                drillIndex = index
+            }
+        } else if drillIndex >= all.count {
+            drillIndex = max(all.count - 1, 0)
+        }
+        resetPractice()
+        stopTempo()
     }
 
     private func recordStepCompletion(for drillID: String) {
@@ -671,6 +730,12 @@ struct ContentView: View {
         if let mxl = UTType(filenameExtension: "mxl") {
             types.append(mxl)
         }
+        if let mid = UTType(filenameExtension: "mid") {
+            types.append(mid)
+        }
+        if let midi = UTType(filenameExtension: "midi") {
+            types.append(midi)
+        }
         return types
     }
 
@@ -730,17 +795,37 @@ struct ContentView: View {
 
             Divider()
 
-            Button {
-                model.isShowingImporter = true
-            } label: {
-                Label("Import MusicXML…", systemImage: "plus.circle")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+            VStack(alignment: .leading, spacing: 8) {
+                Button {
+                    model.isShowingImporter = true
+                } label: {
+                    Label("Import Score…", systemImage: "plus.circle")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help("Import a MusicXML (.musicxml, .xml, .mxl) or MIDI (.mid, .midi) file")
+
+                HStack(spacing: 6) {
+                    Text("MIDI hands")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Picker("MIDI hands", selection: $model.midiHandSplit) {
+                        Text("Auto").tag(MIDIHandSplit.automatic)
+                        Text("Split at C3").tag(MIDIHandSplit.pitch(48))
+                        Text("Split at C4").tag(MIDIHandSplit.pitch(60))
+                        Text("Split at C5").tag(MIDIHandSplit.pitch(72))
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(width: 112)
+                    .help("How a single MIDI stream is split between hands. Changing this re-parses imported MIDI files.")
+                }
             }
-            .buttonStyle(.borderless)
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
-            .help("Import a .musicxml, .xml or .mxl score")
         }
     }
 
@@ -775,8 +860,17 @@ struct ContentView: View {
     // MARK: - Detail
 
     private var detailTopBar: some View {
-        HStack {
+        HStack(spacing: 10) {
             Spacer()
+
+            Picker("View", selection: $model.viewMode) {
+                ForEach(ScoreViewMode.allCases) { mode in
+                    Text(mode.title).tag(mode)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .frame(width: 128)
 
             Picker("Mode", selection: $model.practiceMode) {
                 ForEach(PracticeMode.allCases) { mode in
@@ -802,15 +896,27 @@ struct ContentView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         drillHeader(width: sheetWidth)
-                        NotationSheet(
-                            drill: drill,
-                            cursorIndex: model.practiceMode == .tempo
-                                ? model.tempoCursorNoteIndex
-                                : model.cursorIndex,
-                            maxWidth: sheetWidth,
-                            cursorState: model.practiceMode == .tempo ? .normal : model.cursorState,
-                            noteColors: tempoNoteColors
-                        )
+                        if model.viewMode == .staff {
+                            NotationSheet(
+                                drill: drill,
+                                cursorIndex: model.practiceMode == .tempo
+                                    ? model.tempoCursorNoteIndex
+                                    : model.cursorIndex,
+                                maxWidth: sheetWidth,
+                                cursorState: model.practiceMode == .tempo ? .normal : model.cursorState,
+                                noteColors: tempoNoteColors
+                            )
+                        } else {
+                            NoteLaneSheet(
+                                drill: drill,
+                                cursorIndex: model.practiceMode == .tempo
+                                    ? model.tempoCursorNoteIndex
+                                    : model.cursorIndex,
+                                maxWidth: sheetWidth,
+                                cursorState: model.practiceMode == .tempo ? .normal : model.cursorState,
+                                noteColors: tempoNoteColors
+                            )
+                        }
                         inputPanel(width: sheetWidth)
 
                         if model.practiceMode == .step {

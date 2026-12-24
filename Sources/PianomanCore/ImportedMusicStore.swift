@@ -5,7 +5,7 @@ import Foundation
 public struct ImportedMusicStore: Sendable {
     public let directory: URL
 
-    public static let supportedExtensions: Set<String> = ["musicxml", "xml", "mxl"]
+    public static let supportedExtensions: Set<String> = ["musicxml", "xml", "mxl", "mid", "midi"]
 
     public init(directory: URL? = nil) {
         let base: URL
@@ -22,11 +22,14 @@ public struct ImportedMusicStore: Sendable {
         self.directory = base
     }
 
-    /// Parses the file and, if valid, copies it into the imported library so
-    /// it is available on the next launch.
+    /// Parses the file (MusicXML or MIDI, chosen by extension) and, if valid,
+    /// copies it into the imported library so it is available on the next launch.
     @discardableResult
-    public func importFile(at url: URL) throws -> [Drill] {
-        let drills = try MusicXMLImporter.importFile(at: url)
+    public func importFile(
+        at url: URL,
+        midiOptions: MIDIImportOptions = MIDIImportOptions()
+    ) throws -> [Drill] {
+        let drills = try Self.parse(url: url, midiOptions: midiOptions)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appendingPathComponent(url.lastPathComponent)
         if destination.standardizedFileURL != url.standardizedFileURL {
@@ -40,7 +43,7 @@ public struct ImportedMusicStore: Sendable {
 
     /// Parses every stored file in filename order. Files that no longer parse
     /// are skipped.
-    public func loadAll() -> [Drill] {
+    public func loadAll(midiOptions: MIDIImportOptions = MIDIImportOptions()) -> [Drill] {
         guard let urls = try? FileManager.default.contentsOfDirectory(
             at: directory,
             includingPropertiesForKeys: nil
@@ -52,7 +55,15 @@ public struct ImportedMusicStore: Sendable {
             .sorted {
                 $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
             }
-        return files.flatMap { (try? MusicXMLImporter.importFile(at: $0)) ?? [] }
+        return files.flatMap { (try? Self.parse(url: $0, midiOptions: midiOptions)) ?? [] }
+    }
+
+    private static func parse(url: URL, midiOptions: MIDIImportOptions) throws -> [Drill] {
+        let ext = url.pathExtension.lowercased()
+        if ext == "mid" || ext == "midi" {
+            return try MIDIImporter.importFile(at: url, options: midiOptions)
+        }
+        return try MusicXMLImporter.importFile(at: url)
     }
 
     public func removeAll() {

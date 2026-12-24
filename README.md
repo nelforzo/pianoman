@@ -5,11 +5,12 @@ play, tells you whether you hit the right notes, and advances the sheet. Built t
 **Casio CDP-S110** (88 weighted keys, USB-MIDI) and to support **classical repertoire from freely
 available MIDI/MusicXML sources**.
 
-> Status: **step 6 done** — steps 1–5 plus MusicXML import: a native `.musicxml` / `.xml` / `.mxl`
-> parser, dotted notes, key-signature-aware accidentals, right/left-hand extraction from
-> grand-staff piano scores, an "Import MusicXML…" picker in the sidebar, and imported files copied
-> to Application Support (and re-parsed on launch). A sample two-hand score lives at
-> `Examples/ode-to-joy.musicxml`. MIDI import and the microphone fallback are still to come.
+> Status: **step 7 done** — steps 1–6 plus MIDI import and a note-lane view: a native Standard MIDI
+> File parser (formats 0/1, running status, running-length deltas, tempo/time-signature meta),
+> quantization, two-hand splitting (tracks/channels with name hints and mean-pitch grouping, or a
+> pitch split adjustable in the sidebar: Auto / C3 / C4 / C5), importer for `.mid`/`.midi` copied
+> into the imported library, and a Staff | Lane view toggle with a piano-roll note view. Sample
+> scores: `Examples/ode-to-joy.musicxml`. The microphone fallback is still to come.
 
 ## Quick start (no Xcode needed)
 
@@ -24,9 +25,11 @@ swift run Pianoman --snapshot /tmp/sheet.png [--width 900] [--drill 1] [--cursor
 # dev launch flags: open straight into tempo mode / start the count-in
 open build/Pianoman.app --args --mode tempo --bpm 120 --start-tempo
 
-# dev launch flag: import a MusicXML file on launch (also copies it into the
-# imported library; or use the "Import MusicXML…" button in the sidebar)
+# dev launch flags: import a MusicXML or MIDI file on launch (also copies it
+# into the imported library; or use the "Import Score…" button in the sidebar),
+# and optionally open the note-lane view
 open build/Pianoman.app --args --import "$PWD/Examples/ode-to-joy.musicxml"
+open build/Pianoman.app --args --import /path/to/piece.mid --view lane
 ```
 
 ---
@@ -176,9 +179,8 @@ from this list. Imports just need to produce it.
 
 ### MIDI — best for *driving the engine*
 
-- Abundant, tiny, trivial to parse (standard MIDI File; tiny parser or MIDIKit). Exact note
-  on/off, velocity, tempo map,
-  time signature, pedal. Splits into early/late/velocity judgments.
+- Abundant, tiny, trivial to parse. Exact note on/off, velocity, tempo map, time signature,
+  pedal. Splits into early/late/velocity judgments.
 - **But MIDI is a performance, not a score**: no clefs/staves, no spelling (61 is just `C#`), no
   beaming, ties, slurs, rests, fingering or bar lines. Reconstructing sheet music from MIDI
   (quantization, key detection, voice and staff separation) works for simple textures and gets
@@ -186,6 +188,34 @@ from this list. Imports just need to produce it.
 - Other pitfalls: human-performed timing jitter and rubato (must quantize and ignore performance
   timing), single-track files with both hands mixed, ornaments expanded into note runs, no
   fingering, varying quality/legality across MIDI archives.
+
+**Implemented** in `MIDIFileParser` + `MIDIImporter`:
+- Reads SMF formats 0 and 1 (ticks-per-quarter-note timing), running status, variable-length
+  deltas, note on/off pairing (velocity-0 note-on = off), tempo and time-signature meta events,
+  track names; ignores GM percussion (channel 10).
+- **Hand split:** `.automatic` uses separate tracks/channels when there is more than one note
+  stream — streams whose names contain right/left/treble/bass/RH/LH go to that hand, the rest are
+  sorted by mean pitch (lower → left, higher → right). A single stream (or a stream with no usable
+  side info) splits by pitch at middle C (60). The sidebar “MIDI hands” picker overrides this with
+  `.pitch(48/60/72)`; the choice is persisted and re-parses imported MIDI files.
+- **Quantization:** onsets and durations round to `MIDIImportOptions.grid` (default 0.25 beats =
+  sixteenth note); leading silence is trimmed; rests fill gaps and pad measures to the time
+  signature.
+- **Simplification:** each hand becomes a monophonic line — at a shared onset the right hand keeps
+  the highest note and the left hand the lowest; sustained overlaps are truncated at the next
+  onset. Notes get sharps-only spelling, durations snap to the nearest representable (dotted)
+  value that fits, and the drill is titled from the file name (`Midi Demo — Right hand` / `Left
+  hand`, ids `import-midi-<name>-right` / `-left`).
+- **Not yet:** format 2 / SMPTE timing, a UI for the quantization grid, chords, exact grand-staff
+  engraving, pickup-measure alignment, or pairing a MIDI with a MusicXML of the same piece.
+
+### Staff / Lane view
+
+A `Staff | Lane` toggle in the detail bar switches between the engraved staff and a piano-roll
+**note-lane view** (`NoteLaneLayout` + `NoteLaneView`): pitch rows top-to-bottom (C rows labelled,
+black-key rows shaded), measure lines/numbers, note bars sized by duration, with the same cursor
+highlight and tempo hit/miss colours. Useful for MIDI imports and dense rhythms; staff view is
+still the default.
 
 ### ABC and JSON — best for *authoring drills*
 
@@ -195,15 +225,14 @@ from this list. Imports just need to produce it.
 
 ### Recommended import behavior
 
-1. **File picker** accepting `.musicxml`, `.xml`, `.mxl` (implemented; `.mid`/`.midi` pending).
-   Imported files live in the in-app library under Application Support.
+1. **File picker** accepting `.musicxml`, `.xml`, `.mxl`, `.mid`, `.midi` (implemented as “Import
+   Score…”). Imported files live in the in-app library under Application Support/Pianoman/Imported.
 2. **MusicXML (implemented)** → native parser to internal model + native renderer for display and
    events (hands come from staves).
-3. **MIDI** → parse events, choose a practice tempo, quantize to 1/8 or 1/16, **split hands**:
-   - use track/channel separation if present;
-   - otherwise fall back to a pitch split around C4 and let the user adjust.
-   - Display options: simplified staff from the quantized events (native renderer), a note-lane
-     view when polyphony is too dense to engrave usefully, or pair with a MusicXML of the same piece.
+3. **MIDI (implemented)** → parse events, quantize, **split hands** (tracks/channels or pitch,
+   adjustable in the sidebar) and build monophonic right/left-hand drills rendered on the staff or
+   in the note-lane view. Practice tempo is chosen in Tempo mode (the MIDI tempo is shown in the
+   detail line as `♩ = N`).
 4. **Fingering** is not in MIDI. Hand-authored for drills; for repertoire rely on MusicXML
    fingerings when present, otherwise leave it out and add heuristics later (they are unreliable).
    For a beginner, this is a real reason to prefer a MusicXML source for a piece when one exists.
@@ -344,7 +373,10 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
 6. ~~MusicXML import (native parser + renderer for the subset, event extraction)~~ — **done**
    (`MusicXMLImporter`, `.mxl` archive support, dotted notes, key-aware accidentals, per-staff
    hand extraction; sidebar import picker + `ImportedMusicStore`; `Examples/ode-to-joy.musicxml`).
-7. MIDI import (quantize, tempo, hand split, simplified staff / note-lane view)
+7. ~~MIDI import (quantize, tempo, hand split, simplified staff / note-lane view)~~ — **done**
+   (`MIDIFileParser` formats 0/1; `MIDIImporter` quantization, name-hint/mean-pitch track split and
+   pitch split; sidebar “MIDI hands” picker persisted; `.mid`/`.midi` in `ImportedMusicStore`;
+   `NoteLaneLayout` + `NoteLaneSheet` with Staff | Lane toggle).
 8. Microphone fallback: monophonic first, then constrained candidate-template detection
 9. Polish: stats, weak spots, SRS, app icon/entitlements
 
