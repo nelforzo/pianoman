@@ -1,10 +1,12 @@
 import Combine
+import Foundation
 import SwiftUI
 import PianomanCore
+import PianomanMedia
 
-/// Holds the current drill and cursor position. A plain `ObservableObject`
-/// (not `@State`-based) because the Command Line Tools SDK does not ship the
-/// SwiftUI macro plugin.
+/// Holds the current drill, cursor position and live input state. A plain
+/// `ObservableObject` (not `@State`-based) because the Command Line Tools SDK
+/// does not ship the SwiftUI macro plugin.
 @MainActor
 final class SessionModel: ObservableObject {
     let drills = DrillLibrary.all
@@ -18,7 +20,61 @@ final class SessionModel: ObservableObject {
 
     @Published var cursorIndex = 0
 
+    // Live input
+    @Published private(set) var pressedNotes: Set<Int> = []
+    @Published private(set) var lastEvent: NoteInputEvent?
+    @Published private(set) var midiSources: [MIDIDevice] = []
+    @Published private(set) var midiDestinations: [MIDIDevice] = []
+    @Published private(set) var midiAvailable = false
+
+    private var midiNotes: Set<Int> = []
+    private var simulatorNotes: Set<Int> = []
+    private let midi = MIDIService()
+
+    init() {
+        midi.setEventHandler { [weak self] event in
+            Task { @MainActor [weak self] in
+                self?.handle(event)
+            }
+        }
+        midi.setDevicesHandler { [weak self] sources, destinations in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.midiSources = sources
+                self.midiDestinations = destinations
+                if sources.isEmpty {
+                    self.midiNotes.removeAll()
+                    self.pressedNotes = self.midiNotes.union(self.simulatorNotes)
+                }
+            }
+        }
+        midiAvailable = midi.start()
+    }
+
+    deinit {
+        midi.stop()
+    }
+
     var drill: Drill { drills[drillIndex] }
+
+    var inputStatusText: String {
+        if midiSources.isEmpty {
+            return midiAvailable ? "Keyboard simulator" : "Keyboard simulator (MIDI unavailable)"
+        }
+        return midiSources.map(\.name).joined(separator: ", ")
+    }
+
+    var hasMIDIInput: Bool { !midiSources.isEmpty }
+
+    var outputStatusText: String? {
+        guard !midiDestinations.isEmpty else { return nil }
+        return "Echoing keys to \(midiDestinations.map(\.name).joined(separator: ", "))"
+    }
+
+    var lastNoteText: String? {
+        guard let lastEvent else { return nil }
+        return "\(lastEvent.pitch.displayName) · vel \(lastEvent.velocity)"
+    }
 
     func moveCursor(by delta: Int) {
         if let next = drill.stepIndex(from: cursorIndex, by: delta) {
@@ -28,6 +84,59 @@ final class SessionModel: ObservableObject {
 
     func resetCursor() {
         cursorIndex = drill.firstPlayableIndex ?? 0
+    }
+
+    // MARK: - Keyboard simulator
+
+    func simulatorKeyDown(_ key: String) {
+        guard let midiNote = KeyboardSimulator.midiNote(for: key) else { return }
+        guard !simulatorNotes.contains(midiNote) else { return }
+        midi.sendNoteOn(midiNote: midiNote, velocity: 96)
+        handle(
+            NoteInputEvent(
+                kind: .noteOn,
+                midiNote: midiNote,
+                velocity: 96,
+                source: .simulator,
+                timestamp: Date().timeIntervalSinceReferenceDate
+            )
+        )
+    }
+
+    func simulatorKeyUp(_ key: String) {
+        guard let midiNote = KeyboardSimulator.midiNote(for: key) else { return }
+        guard simulatorNotes.contains(midiNote) else { return }
+        midi.sendNoteOff(midiNote: midiNote)
+        handle(
+            NoteInputEvent(
+                kind: .noteOff,
+                midiNote: midiNote,
+                velocity: 0,
+                source: .simulator,
+                timestamp: Date().timeIntervalSinceReferenceDate
+            )
+        )
+    }
+
+    // MARK: - Input handling
+
+    private func handle(_ event: NoteInputEvent) {
+        var notes = event.source == .midi ? midiNotes : simulatorNotes
+        switch event.kind {
+        case .noteOn:
+            notes.insert(event.midiNote)
+        case .noteOff:
+            notes.remove(event.midiNote)
+        }
+        if event.source == .midi {
+            midiNotes = notes
+        } else {
+            simulatorNotes = notes
+        }
+        pressedNotes = midiNotes.union(simulatorNotes)
+        if event.kind == .noteOn {
+            lastEvent = event
+        }
     }
 }
 
@@ -45,9 +154,10 @@ struct ContentView: View {
                 let sheetWidth = min(max(geometry.size.width - 64, 360), 900)
 
                 ScrollView {
-                    VStack(spacing: 18) {
+                    VStack(spacing: 16) {
                         drillHeader(width: sheetWidth)
                         NotationSheet(drill: drill, cursorIndex: model.cursorIndex, maxWidth: sheetWidth)
+                        inputPanel(width: sheetWidth)
                         controls(width: sheetWidth)
                     }
                     .padding(.top, 6)
@@ -57,6 +167,13 @@ struct ContentView: View {
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
+        .background(
+            KeyboardMonitor(
+                onKeyDown: { model.simulatorKeyDown($0) },
+                onKeyUp: { model.simulatorKeyUp($0) }
+            )
+            .frame(width: 0, height: 0)
+        )
         .focusable()
         .focusEffectDisabled()
         .focused($isFocused)
@@ -138,6 +255,44 @@ struct ContentView: View {
             .background(Capsule().fill(Color.primary.opacity(0.06)))
     }
 
+    private func inputPanel(width: CGFloat) -> some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(model.hasMIDIInput ? Color.green : Color.secondary.opacity(0.45))
+                    .frame(width: 8, height: 8)
+
+                Text("Input: \(model.inputStatusText)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+
+                if let last = model.lastNoteText {
+                    Text("· Last: \(last)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+
+                Spacer()
+
+                if let output = model.outputStatusText {
+                    Text(output)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else {
+                    Text("Play with A W S E D F T G Y H U J K")
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .frame(width: width)
+
+            PianoKeyboardView(pressedNotes: model.pressedNotes, width: min(width, 600))
+        }
+        .padding(.top, 2)
+    }
+
     private func controls(width: CGFloat) -> some View {
         let cursorIndex = model.cursorIndex
         let note = drill.notes.indices.contains(cursorIndex) ? drill.notes[cursorIndex] : nil
@@ -175,7 +330,7 @@ struct ContentView: View {
 
             Spacer()
 
-            Text("Use ← → to step through")
+            Text("A–K play · ← → step")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }

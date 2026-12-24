@@ -15,11 +15,13 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .library(name: "PianomanCore", targets: ["PianomanCore"]),
+        .library(name: "PianomanMedia", targets: ["PianomanMedia"]),
         .executable(name: "Pianoman", targets: ["Pianoman"]),
     ],
     targets: [
         .target(name: "PianomanCore"),
-        .executableTarget(name: "Pianoman", dependencies: ["PianomanCore"]),
+        .target(name: "PianomanMedia", dependencies: ["PianomanCore"]),
+        .executableTarget(name: "Pianoman", dependencies: ["PianomanCore", "PianomanMedia"]),
         .testTarget(
             name: "PianomanCoreTests",
             dependencies: ["PianomanCore"],

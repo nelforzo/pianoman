@@ -5,9 +5,10 @@ play, tells you whether you hit the right notes, and advances the sheet. Built t
 **Casio CDP-S110** (88 weighted keys, USB-MIDI) and to support **classical repertoire from freely
 available MIDI/MusicXML sources**.
 
-> Status: **step 1 done** — SwiftPM package, native SwiftUI shell, hand-written notation renderer
-> (treble staff, notes/stems/ledger lines, cursor highlight) and two authored C-position drills
-> with ← → / Previous / Next cursor stepping. No MIDI/audio yet.
+> Status: **step 2 done** — steps 1 plus live input: CoreMIDI listener for connected sources
+> (hot-plug aware), MIDI-out echo to connected destinations, computer-keyboard simulator
+> (A W S E D F T G Y H U J K → C4…C5), and an on-screen keyboard showing held notes. No judging
+> or audio synthesis yet.
 
 ## Quick start (no Xcode needed)
 
@@ -212,6 +213,20 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
 
 ## 5. Exercise engine
 
+### Input
+
+- **MIDI (CoreMIDI):** every connected source is opened; note-on/off with velocity and channel
+  arrive as `NoteInputEvent`s. The device list refreshes on CoreMIDI setup notifications, so
+  plugging the Casio in while the app is running works.
+- **MIDI out:** the app can send notes to every connected destination — currently every key
+  simulated on the computer keyboard is echoed to the piano, so you hear it through the Casio.
+- **Computer-keyboard simulator:** `A W S E D F T G Y H U J K` = `C4 C♯4 D4 D♯4 E4 F4 F♯4 G4 G♯4
+  A4 A♯4 B4 C5` (white keys `A S D F G H J K`). Held keys are shown on the on-screen keyboard.
+- Both sources feed the same `NoteInputEvent` stream; a note held by MIDI and the simulator is
+  tracked per source so releasing one does not clear the other.
+
+### Judging
+
 Score events → judging:
 
 - **Step mode (beginner default):** cursor waits until the expected note(s) are played, then
@@ -251,8 +266,10 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
    C-position drills with cursor~~ — **done** (`PianomanCore` + `Pianoman`; `PianomanMedia` comes
    with the MIDI/audio steps). Note: CLT-only builds cannot use the `@State` macro (the SDK's
    SwiftUI macro plugin is missing), so the UI uses `ObservableObject` + `@StateObject`.
-2. Input abstraction: computer-keyboard simulator + CoreMIDI listener (no piano needed to develop);
-   route demo notes back out to the Casio
+2. ~~Input abstraction: computer-keyboard simulator + CoreMIDI listener (no piano needed to
+   develop); route demo notes back out to the Casio~~ — **done** (`PianomanMedia.MIDIService`:
+   CoreMIDI input port on all sources with running-status byte parser, device hot-plug refresh,
+   output echo of simulator keys to every destination)
 3. Sound: AVAudioUnitSampler + bundled SoundFont; step-mode judging, correct/wrong feedback,
    cursor advance; then tempo mode
 4. Drill library + first curriculum chapters; progress saved locally

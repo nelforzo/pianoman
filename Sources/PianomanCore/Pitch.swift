@@ -57,6 +57,20 @@ public struct Pitch: Hashable, Sendable, Codable {
         octave * 7 + letter.rawValue
     }
 
+    /// Build a pitch from a MIDI note number, spelling black keys as sharps
+    /// (or flats when `preferSharps` is false). C4 = 60.
+    public static func fromMIDI(_ midi: Int, preferSharps: Bool = true) -> Pitch {
+        let names: [(Letter, Int)] = preferSharps
+            ? [(.c, 0), (.c, 1), (.d, 0), (.d, 1), (.e, 0), (.f, 0),
+               (.f, 1), (.g, 0), (.g, 1), (.a, 0), (.a, 1), (.b, 0)]
+            : [(.c, 0), (.d, -1), (.d, 0), (.e, -1), (.e, 0), (.f, 0),
+               (.g, -1), (.g, 0), (.a, -1), (.a, 0), (.b, -1), (.b, 0)]
+        let semitone = ((midi % 12) + 12) % 12
+        let octave = Int(floor(Double(midi) / 12.0)) - 1
+        let (letter, alter) = names[semitone]
+        return Pitch(letter, octave, alter: alter)
+    }
+
     /// Human-readable name, e.g. "C4", "F♯4".
     public var displayName: String {
         let accidental: String
