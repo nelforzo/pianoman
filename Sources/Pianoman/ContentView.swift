@@ -4,7 +4,14 @@ import SwiftUI
 import PianomanCore
 import PianomanMedia
 
-/// Holds the current drill, cursor position and live input state. A plain
+enum SessionFeedback: Equatable {
+    case none
+    case correct(noteName: String)
+    case wrong(playedMidi: Int, playedName: String, expectedMidi: Int, expectedName: String)
+    case completed
+}
+
+/// Holds the drill, step-mode practice state, live input and audio. A plain
 /// `ObservableObject` (not `@State`-based) because the Command Line Tools SDK
 /// does not ship the SwiftUI macro plugin.
 @MainActor
@@ -13,12 +20,14 @@ final class SessionModel: ObservableObject {
 
     @Published var drillIndex = 0 {
         didSet {
-            guard drills.indices.contains(drillIndex) else { return }
-            cursorIndex = drills[drillIndex].firstPlayableIndex ?? 0
+            guard drillIndex != oldValue, drills.indices.contains(drillIndex) else { return }
+            resetPractice()
         }
     }
 
-    @Published var cursorIndex = 0
+    @Published private(set) var cursorIndex = 0
+    @Published private(set) var completed = false
+    @Published private(set) var feedback: SessionFeedback = .none
 
     // Live input
     @Published private(set) var pressedNotes: Set<Int> = []
@@ -26,12 +35,23 @@ final class SessionModel: ObservableObject {
     @Published private(set) var midiSources: [MIDIDevice] = []
     @Published private(set) var midiDestinations: [MIDIDevice] = []
     @Published private(set) var midiAvailable = false
+    @Published private(set) var audioAvailable = true
+    @Published private(set) var audioIssue: String?
 
+    private var practice: StepPractice
     private var midiNotes: Set<Int> = []
     private var simulatorNotes: Set<Int> = []
     private let midi = MIDIService()
+    private let sampler = PianoSampler()
+    private var feedbackTask: Task<Void, Never>?
 
     init() {
+        practice = StepPractice(drill: drills[0])
+        cursorIndex = practice.cursorIndex
+
+        audioAvailable = sampler.ensureRunning()
+        audioIssue = sampler.loadError
+
         midi.setEventHandler { [weak self] event in
             Task { @MainActor [weak self] in
                 self?.handle(event)
@@ -55,7 +75,26 @@ final class SessionModel: ObservableObject {
         midi.stop()
     }
 
+    // MARK: - Derived state
+
     var drill: Drill { drills[drillIndex] }
+    var currentNote: DrillNote? { practice.currentNote }
+    var position: Int { practice.position }
+    var playableCount: Int { practice.playableCount }
+    var expectedMidiNote: Int? { practice.expectedMidiNote }
+
+    var cursorState: PracticeCursorState {
+        if completed { return .completed }
+        if case .wrong = feedback { return .wrong }
+        return .normal
+    }
+
+    var wrongNotes: Set<Int> {
+        if case .wrong(let playedMidi, _, _, _) = feedback {
+            return [playedMidi]
+        }
+        return []
+    }
 
     var inputStatusText: String {
         if midiSources.isEmpty {
@@ -76,14 +115,30 @@ final class SessionModel: ObservableObject {
         return "\(lastEvent.pitch.displayName) · vel \(lastEvent.velocity)"
     }
 
+    // MARK: - Navigation / practice controls
+
     func moveCursor(by delta: Int) {
-        if let next = drill.stepIndex(from: cursorIndex, by: delta) {
-            cursorIndex = next
-        }
+        practice.moveCursor(by: delta)
+        syncFromPractice()
+        cancelTransientFeedback()
+        feedback = completed ? .completed : .none
     }
 
-    func resetCursor() {
-        cursorIndex = drill.firstPlayableIndex ?? 0
+    func restart() {
+        practice.restart()
+        syncFromPractice()
+        cancelTransientFeedback()
+        feedback = .none
+    }
+
+    func playHint() {
+        guard let midiNote = practice.expectedMidiNote else { return }
+        sampler.playNote(midiNote: midiNote, velocity: 90, duration: 0.7)
+        midi.sendNoteOn(midiNote: midiNote, velocity: 90)
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(0.7))
+            self?.midi.sendNoteOff(midiNote: midiNote)
+        }
     }
 
     // MARK: - Keyboard simulator
@@ -118,7 +173,7 @@ final class SessionModel: ObservableObject {
         )
     }
 
-    // MARK: - Input handling
+    // MARK: - Input handling and judging
 
     private func handle(_ event: NoteInputEvent) {
         var notes = event.source == .midi ? midiNotes : simulatorNotes
@@ -134,15 +189,79 @@ final class SessionModel: ObservableObject {
             simulatorNotes = notes
         }
         pressedNotes = midiNotes.union(simulatorNotes)
-        if event.kind == .noteOn {
-            lastEvent = event
+
+        // Simulated keys have no piano behind them, so the app sounds them.
+        if event.source == .simulator {
+            switch event.kind {
+            case .noteOn:
+                sampler.noteOn(midiNote: event.midiNote, velocity: event.velocity)
+            case .noteOff:
+                sampler.noteOff(midiNote: event.midiNote)
+            }
         }
+
+        guard event.kind == .noteOn else { return }
+        lastEvent = event
+
+        switch practice.handle(event) {
+        case .ignored:
+            break
+        case .correct(let noteIndex, let finished):
+            syncFromPractice()
+            if finished {
+                cancelTransientFeedback()
+                feedback = .completed
+            } else {
+                let name = drill.notes.indices.contains(noteIndex)
+                    ? (drill.notes[noteIndex].note.pitch?.displayName ?? event.pitch.displayName)
+                    : event.pitch.displayName
+                setTransientFeedback(.correct(noteName: name), clearAfter: 0.65)
+            }
+        case .wrong(let played, let expected):
+            setTransientFeedback(
+                .wrong(
+                    playedMidi: played,
+                    playedName: Pitch.fromMIDI(played).displayName,
+                    expectedMidi: expected,
+                    expectedName: Pitch.fromMIDI(expected).displayName
+                ),
+                clearAfter: 1.6
+            )
+        }
+    }
+
+    private func syncFromPractice() {
+        cursorIndex = practice.cursorIndex
+        completed = practice.completed
+    }
+
+    private func resetPractice() {
+        cancelTransientFeedback()
+        practice = StepPractice(drill: drill)
+        syncFromPractice()
+        feedback = .none
+    }
+
+    private func setTransientFeedback(_ newFeedback: SessionFeedback, clearAfter seconds: TimeInterval) {
+        feedbackTask?.cancel()
+        feedback = newFeedback
+        feedbackTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, !Task.isCancelled else { return }
+            if self.feedback == newFeedback {
+                self.feedback = .none
+            }
+        }
+    }
+
+    private func cancelTransientFeedback() {
+        feedbackTask?.cancel()
+        feedbackTask = nil
     }
 }
 
 struct ContentView: View {
     @StateObject private var model = SessionModel()
-    @FocusState private var isFocused: Bool
 
     private var drill: Drill { model.drill }
 
@@ -156,7 +275,12 @@ struct ContentView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         drillHeader(width: sheetWidth)
-                        NotationSheet(drill: drill, cursorIndex: model.cursorIndex, maxWidth: sheetWidth)
+                        NotationSheet(
+                            drill: drill,
+                            cursorIndex: model.cursorIndex,
+                            maxWidth: sheetWidth,
+                            cursorState: model.cursorState
+                        )
                         inputPanel(width: sheetWidth)
                         controls(width: sheetWidth)
                     }
@@ -170,28 +294,11 @@ struct ContentView: View {
         .background(
             KeyboardMonitor(
                 onKeyDown: { model.simulatorKeyDown($0) },
-                onKeyUp: { model.simulatorKeyUp($0) }
+                onKeyUp: { model.simulatorKeyUp($0) },
+                onArrow: { model.moveCursor(by: $0) }
             )
             .frame(width: 0, height: 0)
         )
-        .focusable()
-        .focusEffectDisabled()
-        .focused($isFocused)
-        .onKeyPress(.leftArrow) {
-            model.moveCursor(by: -1)
-            return .handled
-        }
-        .onKeyPress(.rightArrow) {
-            model.moveCursor(by: 1)
-            return .handled
-        }
-        .onAppear {
-            model.resetCursor()
-            isFocused = true
-        }
-        .onChange(of: model.drillIndex) { _, _ in
-            isFocused = true
-        }
     }
 
     private var topBar: some View {
@@ -275,7 +382,12 @@ struct ContentView: View {
 
                 Spacer()
 
-                if let output = model.outputStatusText {
+                if let audioIssue = model.audioIssue {
+                    Text("Audio: \(audioIssue)")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(1)
+                } else if let output = model.outputStatusText {
                     Text(output)
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -288,53 +400,86 @@ struct ContentView: View {
             }
             .frame(width: width)
 
-            PianoKeyboardView(pressedNotes: model.pressedNotes, width: min(width, 600))
+            PianoKeyboardView(
+                pressedNotes: model.pressedNotes,
+                wrongNotes: model.wrongNotes,
+                width: min(width, 600)
+            )
         }
         .padding(.top, 2)
     }
 
     private func controls(width: CGFloat) -> some View {
-        let cursorIndex = model.cursorIndex
-        let note = drill.notes.indices.contains(cursorIndex) ? drill.notes[cursorIndex] : nil
-        let position = drill.playableNoteIndices.firstIndex(of: cursorIndex).map { $0 + 1 } ?? 0
-        let playableCount = drill.playableNoteIndices.count
+        let note = model.currentNote
+        let position = model.position
+        let count = model.playableCount
 
-        return HStack(spacing: 12) {
-            Button {
-                model.moveCursor(by: -1)
-            } label: {
-                Label("Previous", systemImage: "chevron.left")
-            }
-            .disabled(drill.stepIndex(from: cursorIndex, by: -1) == nil)
+        return HStack(alignment: .center, spacing: 12) {
+            HStack(spacing: 8) {
+                Button {
+                    model.playHint()
+                } label: {
+                    Label("Hear it", systemImage: "speaker.wave.2.fill")
+                }
+                .disabled(model.completed || model.expectedMidiNote == nil)
 
-            Button {
-                model.moveCursor(by: 1)
-            } label: {
-                Label("Next", systemImage: "chevron.right")
-            }
-            .buttonStyle(.borderedProminent)
-            .disabled(drill.stepIndex(from: cursorIndex, by: 1) == nil)
-
-            Spacer()
-
-            if let note, let pitch = note.note.pitch {
-                HStack(spacing: 8) {
-                    Text(pitch.displayName)
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
-                        .monospaced()
-                    Text("\(note.note.value.displayName) · \(position) of \(playableCount)")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
+                Button {
+                    model.restart()
+                } label: {
+                    Label("Restart", systemImage: "arrow.counterclockwise")
                 }
             }
 
             Spacer()
 
-            Text("A–K play · ← → step")
+            VStack(spacing: 2) {
+                if let note, let pitch = note.note.pitch {
+                    HStack(spacing: 8) {
+                        Text(pitch.displayName)
+                            .font(.system(size: 20, weight: .bold, design: .rounded))
+                            .monospaced()
+                        Text("\(note.note.value.displayName) · \(position) of \(count)")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                feedbackLine
+            }
+
+            Spacer()
+
+            Text(model.completed ? "Restart or pick another drill" : "← → browse")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
         .frame(width: width)
         .padding(.top, 2)
+    }
+
+    @ViewBuilder
+    private var feedbackLine: some View {
+        switch model.feedback {
+        case .none:
+            if let midi = model.expectedMidiNote {
+                Text("Play \(Pitch.fromMIDI(midi).displayName) to continue")
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text(" ")
+                    .font(.callout)
+            }
+        case .correct(let noteName):
+            Text("✓ \(noteName) — correct")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.green)
+        case .wrong(_, let playedName, _, let expectedName):
+            Text("✗ Heard \(playedName) — play \(expectedName)")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.red)
+        case .completed:
+            Text("✓ Drill complete — nice work!")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(.green)
+        }
     }
 }

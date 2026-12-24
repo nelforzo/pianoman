@@ -5,6 +5,7 @@ import PianomanCore
 /// keys that map to each note.
 struct PianoKeyboardView: View {
     let pressedNotes: Set<Int>
+    var wrongNotes: Set<Int> = []
     let width: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
@@ -27,6 +28,9 @@ struct PianoKeyboardView: View {
         let accent = colorScheme == .dark
             ? Color(red: 1.0, green: 0.56, blue: 0.22)
             : Color(red: 0.90, green: 0.36, blue: 0.08)
+        let wrongColor = colorScheme == .dark
+            ? Color(red: 1.0, green: 0.42, blue: 0.38)
+            : Color(red: 0.85, green: 0.20, blue: 0.18)
 
         Canvas { context, size in
             let whites = whiteNotes
@@ -48,8 +52,10 @@ struct PianoKeyboardView: View {
                     height: size.height
                 )
                 let pressed = pressedNotes.contains(note)
+                let wrong = wrongNotes.contains(note)
+                let fill = wrong ? wrongColor : (pressed ? whitePressedFill : whiteFill)
                 let path = Path(rect)
-                context.fill(path, with: .color(pressed ? whitePressedFill : whiteFill))
+                context.fill(path, with: .color(fill))
                 context.stroke(path, with: .color(keyStroke), lineWidth: 1)
 
                 if let label = KeyboardSimulator.keyLabel(for: note) {
@@ -57,7 +63,7 @@ struct PianoKeyboardView: View {
                     context.draw(
                         Text(verbatim: label)
                             .font(.system(size: 12, weight: .semibold, design: .rounded))
-                            .foregroundStyle(pressed ? Color.white : Color.black.opacity(0.5)),
+                            .foregroundStyle((pressed || wrong) ? Color.white : Color.black.opacity(0.5)),
                         at: CGPoint(x: centerX, y: size.height - 14),
                         anchor: .center
                     )
@@ -79,8 +85,10 @@ struct PianoKeyboardView: View {
                     height: blackHeight
                 )
                 let pressed = pressedNotes.contains(note)
+                let wrong = wrongNotes.contains(note)
+                let fill = wrong ? wrongColor : (pressed ? blackPressedFill : blackFill)
                 let path = Path(roundedRect: rect, cornerRadius: 3)
-                context.fill(path, with: .color(pressed ? blackPressedFill : blackFill))
+                context.fill(path, with: .color(fill))
 
                 if let label = KeyboardSimulator.keyLabel(for: note) {
                     context.draw(

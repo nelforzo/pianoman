@@ -5,10 +5,11 @@ play, tells you whether you hit the right notes, and advances the sheet. Built t
 **Casio CDP-S110** (88 weighted keys, USB-MIDI) and to support **classical repertoire from freely
 available MIDI/MusicXML sources**.
 
-> Status: **step 2 done** — steps 1 plus live input: CoreMIDI listener for connected sources
-> (hot-plug aware), MIDI-out echo to connected destinations, computer-keyboard simulator
-> (A W S E D F T G Y H U J K → C4…C5), and an on-screen keyboard showing held notes. No judging
-> or audio synthesis yet.
+> Status: **step 3 done** — steps 1–2 plus audio and step-mode judging: piano tones through
+> `AVAudioUnitSampler` (system General MIDI DLS bank), correct notes advance the cursor, wrong
+> notes flash red on the sheet and on-screen keyboard with "Heard X — play Y" feedback, "Hear it"
+> plays the expected note, and finishing a drill shows a completed state with Restart. Tempo mode,
+> score import and the microphone fallback are still to come.
 
 ## Quick start (no Xcode needed)
 
@@ -227,13 +228,18 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
 
 ### Judging
 
-Score events → judging:
-
-- **Step mode (beginner default):** cursor waits until the expected note(s) are played, then
-  advances. Wrong note → red highlight, stay. Timeout → hint (note name / key position).
-  Chords match as an unordered pitch set within a window.
-- **Tempo mode:** metronome or backing track runs; score pitch accuracy and timing with generous
-  tolerances (~±200 ms) plus latency calibration; never stalls.
+- **Step mode (implemented):** the cursor waits on the expected note; playing it advances to the
+  next note (last note → completed state). Wrong note → red cursor band, red key on the on-screen
+  keyboard, "✗ Heard G4 — play C4" for ~1.6 s; the cursor stays put. "Hear it" plays the expected
+  note (app sampler + any connected MIDI destination). "Restart" resets the drill; ← → browse
+  manually (moving off the last note re-opens the drill). State lives in `StepPractice` in
+  `PianomanCore`, unit-tested without UI/audio.
+- **Sound:** `PianoSampler` uses `AVAudioEngine` + `AVAudioUnitSampler` with the system DLS bank;
+  simulated keys and hints sound through the Mac, real Casio input relies on the piano's own
+  sound, and any connected MIDI destination also receives hint notes.
+- **Tempo mode (next):** metronome or backing track runs; score pitch accuracy and timing with
+  generous tolerances (~±200 ms) plus latency calibration; never stalls. Chords match as an
+  unordered pitch set within a window.
 - **Hands separately / together**, slow tempo, loop a bar, show note names toggle, fingering hints,
   count-in.
 - Error classes tracked per note: wrong, missed, extra, late, early → weak-spot review and spaced
@@ -270,13 +276,16 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
    develop); route demo notes back out to the Casio~~ — **done** (`PianomanMedia.MIDIService`:
    CoreMIDI input port on all sources with running-status byte parser, device hot-plug refresh,
    output echo of simulator keys to every destination)
-3. Sound: AVAudioUnitSampler + bundled SoundFont; step-mode judging, correct/wrong feedback,
-   cursor advance; then tempo mode
-4. Drill library + first curriculum chapters; progress saved locally
-5. MusicXML import (native parser + renderer for the subset, event extraction)
-6. MIDI import (quantize, tempo, hand split, simplified staff / note-lane view)
-7. Microphone fallback: monophonic first, then constrained candidate-template detection
-8. Polish: stats, weak spots, SRS, app icon/entitlements
+3. ~~Sound: AVAudioUnitSampler + SoundFont; step-mode judging, correct/wrong feedback, cursor
+   advance~~ — **done** (`PianomanMedia.PianoSampler` loads the system
+   `gs_instruments.dls` bank, GM program 0; `PianomanCore.StepPractice` is the pure judging state
+   machine). Simulated keys and "Hear it" sound through the app; real MIDI input is not doubled.
+4. Tempo mode: metronome/backing track, latency calibration, ±200 ms tolerance, accuracy stats
+5. Drill library + first curriculum chapters; progress saved locally
+6. MusicXML import (native parser + renderer for the subset, event extraction)
+7. MIDI import (quantize, tempo, hand split, simplified staff / note-lane view)
+8. Microphone fallback: monophonic first, then constrained candidate-template detection
+9. Polish: stats, weak spots, SRS, app icon/entitlements
 
 ## 8. Open questions / risks
 

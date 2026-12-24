@@ -26,11 +26,20 @@ struct NotationPalette {
     }
 }
 
+/// Visual state of the cursor: normal (accent), wrong note (red) or drill
+/// completed (green).
+enum PracticeCursorState {
+    case normal
+    case wrong
+    case completed
+}
+
 /// A paper card containing the engraved drill.
 struct NotationSheet: View {
     let drill: Drill
     let cursorIndex: Int
     let maxWidth: CGFloat
+    var cursorState: PracticeCursorState = .normal
 
     @Environment(\.colorScheme) private var colorScheme
     private let padding: CGFloat = 20
@@ -39,6 +48,18 @@ struct NotationSheet: View {
         let palette = NotationPalette(colorScheme: colorScheme)
         let pageWidth = max(maxWidth - padding * 2, 300)
         let layout = NotationLayout(drill: drill, pageWidth: pageWidth)
+        let cursorColor: Color = switch cursorState {
+        case .normal:
+            palette.accent
+        case .wrong:
+            colorScheme == .dark
+                ? Color(red: 1.0, green: 0.42, blue: 0.38)
+                : Color(red: 0.85, green: 0.20, blue: 0.18)
+        case .completed:
+            colorScheme == .dark
+                ? Color(red: 0.40, green: 0.85, blue: 0.52)
+                : Color(red: 0.13, green: 0.60, blue: 0.29)
+        }
 
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
@@ -49,6 +70,7 @@ struct NotationSheet: View {
                     &context,
                     layout: layout,
                     cursorIndex: cursorIndex,
+                    cursorColor: cursorColor,
                     palette: palette
                 )
             }
@@ -70,6 +92,7 @@ enum NotationRenderer {
         _ context: inout GraphicsContext,
         layout: NotationLayout,
         cursorIndex: Int,
+        cursorColor: Color,
         palette: NotationPalette
     ) {
         let m = layout.metrics
@@ -155,6 +178,7 @@ enum NotationRenderer {
                         system: system,
                         metrics: m,
                         cursorIndex: cursorIndex,
+                        cursorColor: cursorColor,
                         palette: palette
                     )
                 }
@@ -168,10 +192,11 @@ enum NotationRenderer {
         system: NotationLayout.SystemLayout,
         metrics m: NotationMetrics,
         cursorIndex: Int,
+        cursorColor: Color,
         palette: NotationPalette
     ) {
         let isCursor = noteLayout.noteIndex == cursorIndex
-        let ink = isCursor ? palette.accent : palette.ink
+        let ink = isCursor ? cursorColor : palette.ink
         let center = noteLayout.center
         let note = noteLayout.note.note
 
@@ -194,7 +219,7 @@ enum NotationRenderer {
             )
             context.fill(
                 Path(roundedRect: bandRect, cornerRadius: 8, style: .continuous),
-                with: .color(palette.accent.opacity(0.15))
+                with: .color(cursorColor.opacity(0.15))
             )
         }
 
