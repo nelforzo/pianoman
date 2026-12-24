@@ -87,6 +87,19 @@ public struct NotationLayout: Sendable {
         return noteLayouts[index]
     }
 
+    /// Alteration implied by the key signature for a given letter.
+    public static func keySignatureAlter(for letter: Letter, fifths: Int) -> Int {
+        let sharpsOrder: [Letter] = [.f, .c, .g, .d, .a, .e, .b]
+        let flatsOrder: [Letter] = [.b, .e, .a, .d, .g, .c, .f]
+        if fifths > 0 {
+            return sharpsOrder.prefix(min(fifths, 7)).contains(letter) ? 1 : 0
+        }
+        if fifths < 0 {
+            return flatsOrder.prefix(min(-fifths, 7)).contains(letter) ? -1 : 0
+        }
+        return 0
+    }
+
     public init(drill: Drill, pageWidth: CGFloat, metrics: NotationMetrics = NotationMetrics()) {
         self.drill = drill
         self.metrics = metrics
@@ -128,9 +141,10 @@ public struct NotationLayout: Sendable {
                 let contentWidth = metrics.measureContentWidth(beats: beatsPerMeasure)
                 let contentStartX = measureX + metrics.measureLeadingPadding
                 var builtNotes: [NoteLayout] = []
+                var seenAccidentals: Set<String> = []
 
                 for drillNote in drill.notesByMeasure[measureIndex] {
-                    let beats = drillNote.note.value.beats
+                    let beats = drillNote.note.beats
                     let centerBeat = drillNote.beatInMeasure + beats / 2
                     let centerX = contentStartX + CGFloat(centerBeat) * metrics.beatWidth
 
@@ -152,7 +166,19 @@ public struct NotationLayout: Sendable {
                         ledgerYs = steps.map { staffBottom - CGFloat($0) * halfStep }
                         // Notes on or below the middle line get stems up.
                         stemDirection = delta < 4 ? .up : .down
-                        requiresAccidental = pitch.alter != 0
+
+                        // Accidental is needed when the pitch differs from the key
+                        // signature, and not already shown for this pitch in the measure.
+                        let keyAlter = Self.keySignatureAlter(
+                            for: pitch.letter,
+                            fifths: drill.keySignatureFifths
+                        )
+                        let accidentalKey = "\(pitch.letter.name)\(pitch.octave)-\(pitch.alter)"
+                        let differsFromKey = pitch.alter != keyAlter
+                        requiresAccidental = differsFromKey && !seenAccidentals.contains(accidentalKey)
+                        if requiresAccidental {
+                            seenAccidentals.insert(accidentalKey)
+                        }
                     } else {
                         centerY = staffBottom - 2 * metrics.lineSpacing
                         ledgerYs = []

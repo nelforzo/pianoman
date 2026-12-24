@@ -103,21 +103,69 @@ public struct ScoreNote: Hashable, Sendable, Codable {
     /// `nil` means a rest.
     public let pitch: Pitch?
     public let value: NoteValue
+    /// Number of augmentation dots (0 = none, 1 = ×1.5, 2 = ×1.75).
+    public let dots: Int
 
-    public init(pitch: Pitch?, value: NoteValue) {
+    public init(pitch: Pitch?, value: NoteValue, dots: Int = 0) {
         self.pitch = pitch
         self.value = value
+        self.dots = dots
     }
 
-    public init(_ pitch: Pitch, _ value: NoteValue) {
-        self.init(pitch: pitch, value: value)
+    public init(_ pitch: Pitch, _ value: NoteValue, dots: Int = 0) {
+        self.init(pitch: pitch, value: value, dots: dots)
     }
 
-    public static func rest(_ value: NoteValue) -> ScoreNote {
-        ScoreNote(pitch: nil, value: value)
+    public static func rest(_ value: NoteValue, dots: Int = 0) -> ScoreNote {
+        ScoreNote(pitch: nil, value: value, dots: dots)
     }
 
     public var isRest: Bool { pitch == nil }
+
+    /// Sounding duration in quarter-note beats, including augmentation dots.
+    public var beats: Double {
+        guard dots > 0 else { return value.beats }
+        return value.beats * (2.0 - 1.0 / Double(1 << dots))
+    }
+
+    /// Matches a duration in quarter-note beats to a plain or dotted note
+    /// value, if one exists (e.g. 1.5 → dotted quarter).
+    public static func match(beats: Double) -> (value: NoteValue, dots: Int)? {
+        for dots in 0...2 {
+            for value in NoteValue.allCases {
+                let candidate = ScoreNote(pitch: nil, value: value, dots: dots).beats
+                if abs(candidate - beats) < 1e-6 {
+                    return (value, dots)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Decomposes an arbitrary duration into standard notes/rests (used to
+    /// fill gaps and pad incomplete measures).
+    public static func decompose(beats: Double) -> [(value: NoteValue, dots: Int)] {
+        var remaining = beats
+        var result: [(value: NoteValue, dots: Int)] = []
+        let candidates: [(NoteValue, Int)] = [
+            (.whole, 0), (.half, 1), (.half, 0), (.quarter, 1), (.quarter, 0),
+            (.eighth, 1), (.eighth, 0), (.sixteenth, 0),
+        ]
+        while remaining > 1e-6 {
+            var picked = false
+            for (value, dots) in candidates {
+                let duration = ScoreNote(pitch: nil, value: value, dots: dots).beats
+                if duration <= remaining + 1e-6 {
+                    result.append((value, dots))
+                    remaining -= duration
+                    picked = true
+                    break
+                }
+            }
+            if !picked { break }
+        }
+        return result
+    }
 }
 
 /// A score event with its position in the drill.
@@ -180,7 +228,7 @@ public struct Drill: Identifiable, Sendable {
                 )
                 measureNotes.append(drillNote)
                 flattened.append(drillNote)
-                beatInMeasure += note.value.beats
+                beatInMeasure += note.beats
                 nextIndex += 1
             }
             grouped.append(measureNotes)

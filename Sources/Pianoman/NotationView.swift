@@ -103,6 +103,7 @@ enum NotationRenderer {
         let m = layout.metrics
         let ink = palette.ink
         let drill = layout.drill
+        let bottomLineIndex = drill.clef.bottomLineDiatonicIndex
 
         for system in layout.systems {
             let isLastSystem = system.index == layout.systems.count - 1
@@ -185,6 +186,7 @@ enum NotationRenderer {
                         cursorIndex: cursorIndex,
                         cursorColor: cursorColor,
                         noteColors: noteColors,
+                        bottomLineIndex: bottomLineIndex,
                         palette: palette
                     )
                 }
@@ -271,6 +273,7 @@ enum NotationRenderer {
         cursorIndex: Int?,
         cursorColor: Color,
         noteColors: [Int: Color],
+        bottomLineIndex: Int,
         palette: NotationPalette
     ) {
         let isCursor = noteLayout.noteIndex == cursorIndex
@@ -303,6 +306,12 @@ enum NotationRenderer {
 
         if note.isRest {
             drawRest(&context, value: note.value, center: center, ink: ink, metrics: m)
+            drawDots(
+                &context,
+                count: note.dots,
+                origin: CGPoint(x: center.x + 10, y: center.y - m.lineSpacing * 0.5),
+                ink: ink
+            )
             return
         }
 
@@ -318,7 +327,7 @@ enum NotationRenderer {
 
         // Accidental
         if noteLayout.requiresAccidental, let pitch = note.pitch {
-            let glyph = pitch.alter > 0 ? "♯" : "♭"
+            let glyph = pitch.alter > 0 ? "♯" : (pitch.alter < 0 ? "♭" : "♮")
             context.draw(
                 Text(verbatim: glyph)
                     .font(.system(size: m.lineSpacing * 1.75, weight: .medium))
@@ -385,6 +394,32 @@ enum NotationRenderer {
             head.fill(headPath, with: .color(ink))
         } else {
             head.stroke(headPath, with: .color(ink), lineWidth: 1.9)
+        }
+
+        // Augmentation dots: on a line the dot sits in the space above.
+        if note.dots > 0, let pitch = note.pitch {
+            let delta = pitch.diatonicIndex - bottomLineIndex
+            let dotY = (delta % 2 == 0) ? center.y - m.lineSpacing / 2 : center.y
+            drawDots(
+                &context,
+                count: note.dots,
+                origin: CGPoint(x: center.x + rx + 6, y: dotY),
+                ink: ink
+            )
+        }
+    }
+
+    private static func drawDots(
+        _ context: inout GraphicsContext,
+        count: Int,
+        origin: CGPoint,
+        ink: Color
+    ) {
+        guard count > 0 else { return }
+        for index in 0..<count {
+            let x = origin.x + CGFloat(index) * 5.5
+            let rect = CGRect(x: x - 2.1, y: origin.y - 2.1, width: 4.2, height: 4.2)
+            context.fill(Path(ellipseIn: rect), with: .color(ink))
         }
     }
 }

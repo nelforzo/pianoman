@@ -104,7 +104,7 @@ public struct TempoPractice: Sendable {
         for note in drill.notes {
             guard let pitch = note.note.pitch else { continue }
             let targetTime = musicStart + note.globalBeat * secondsPerBeat + latencyOffset
-            let duration = note.note.value.beats * secondsPerBeat
+            let duration = note.note.beats * secondsPerBeat
             builtTargets.append(
                 TempoTarget(
                     noteIndex: note.index,
@@ -113,7 +113,7 @@ public struct TempoPractice: Sendable {
                     duration: duration
                 )
             )
-            maxEndBeat = max(maxEndBeat, note.globalBeat + note.note.value.beats)
+            maxEndBeat = max(maxEndBeat, note.globalBeat + note.note.beats)
         }
 
         self.targets = builtTargets

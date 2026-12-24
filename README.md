@@ -5,11 +5,11 @@ play, tells you whether you hit the right notes, and advances the sheet. Built t
 **Casio CDP-S110** (88 weighted keys, USB-MIDI) and to support **classical repertoire from freely
 available MIDI/MusicXML sources**.
 
-> Status: **step 5 done** — steps 1–4 plus a curriculum library and saved progress: 12 authored
-> drills in 3 chapters (right hand C position, left hand C position in bass clef, 3/4 rhythm and
-> rests), a sidebar browser with per-drill completion marks and tempo best percentages, and
-> progress persisted to Application Support. Score import and the microphone fallback are still
-> to come.
+> Status: **step 6 done** — steps 1–5 plus MusicXML import: a native `.musicxml` / `.xml` / `.mxl`
+> parser, dotted notes, key-signature-aware accidentals, right/left-hand extraction from
+> grand-staff piano scores, an "Import MusicXML…" picker in the sidebar, and imported files copied
+> to Application Support (and re-parsed on launch). A sample two-hand score lives at
+> `Examples/ode-to-joy.musicxml`. MIDI import and the microphone fallback are still to come.
 
 ## Quick start (no Xcode needed)
 
@@ -23,6 +23,10 @@ swift run Pianoman --snapshot /tmp/sheet.png [--width 900] [--drill 1] [--cursor
 
 # dev launch flags: open straight into tempo mode / start the count-in
 open build/Pianoman.app --args --mode tempo --bpm 120 --start-tempo
+
+# dev launch flag: import a MusicXML file on launch (also copies it into the
+# imported library; or use the "Import MusicXML…" button in the sidebar)
+open build/Pianoman.app --args --import "$PWD/Examples/ode-to-joy.musicxml"
 ```
 
 ---
@@ -154,8 +158,21 @@ from this list. Imports just need to produce it.
 - Gives **left/right hand** cleanly (per staff) and supports per-note highlighting while rendering.
 - Cons: less abundant than MIDI for every piece you might want; big files; repeats need expanding
   to performance order.
-- Parse with `XMLDocument` (`.musicxml`, `.xml`; `.mxl` is just a zip around one of these) into
-  the internal model; hands come from staves.
+- **Implemented** in `MusicXMLImporter` (`XMLDocument`): reads `.musicxml`, `.xml` and `.mxl`
+  (`.mxl` is unzipped and the `META-INF/container.xml` rootfile is used).
+  - Each part is split by `<staff>`: a two-staff piano part becomes “Right hand” (treble) and
+    “Left hand” (bass) drills; a single-staff part becomes one drill.
+  - Only the first `<voice>` of each staff is kept; extra notes of a `<chord>` are ignored (the
+    first note is kept); grace notes are ignored; tied continuations become rest gaps so the note
+    is expected once, at the tie start.
+  - Gaps and under-filled measures are padded with rests; dotted note values are supported and
+    rendered; accidentals are key-signature-aware (first per measure); unsupported durations
+    (e.g. triplets) are approximated to the nearest standard value.
+  - Not yet: key-signature symbols at the start of the staff (accidentals are printed per
+    measure instead), mid-score clef/key/time changes, chords, slurs, repeats expansion, C clefs,
+    and simultaneous two-hand playback (each staff is a separate drill).
+  - `ImportedMusicStore` copies valid files to `~/Library/Application Support/Pianoman/Imported`
+    and re-parses them on launch; drill ids are `import-<filename>-<part>-s<staff>`.
 
 ### MIDI — best for *driving the engine*
 
@@ -178,11 +195,10 @@ from this list. Imports just need to produce it.
 
 ### Recommended import behavior
 
-1. **File picker / drag-and-drop** accepting `.musicxml`, `.xml`, `.mxl`, `.mid`, `.midi`, `.json`
-   (`.abc` optional later). Keep an in-app library; imported files can also be referenced from a
-   local scores folder.
-2. **MusicXML** → native parser to internal model + native renderer for display and events
-   (hands come from staves).
+1. **File picker** accepting `.musicxml`, `.xml`, `.mxl` (implemented; `.mid`/`.midi` pending).
+   Imported files live in the in-app library under Application Support.
+2. **MusicXML (implemented)** → native parser to internal model + native renderer for display and
+   events (hands come from staves).
 3. **MIDI** → parse events, choose a practice tempo, quantize to 1/8 or 1/16, **split hands**:
    - use track/channel separation if present;
    - otherwise fall back to a pitch split around C4 and let the user adjust.
@@ -325,7 +341,9 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
    3 chapters; `DrillLibrary.chapters`; sidebar browser; `ProgressStore` JSON at
    `~/Library/Application Support/Pianoman/progress.json`; step completion and best tempo accuracy
    per drill; rests are drawn as vector shapes because Apple Symbols lacks rest glyphs).
-6. MusicXML import (native parser + renderer for the subset, event extraction)
+6. ~~MusicXML import (native parser + renderer for the subset, event extraction)~~ — **done**
+   (`MusicXMLImporter`, `.mxl` archive support, dotted notes, key-aware accidentals, per-staff
+   hand extraction; sidebar import picker + `ImportedMusicStore`; `Examples/ode-to-joy.musicxml`).
 7. MIDI import (quantize, tempo, hand split, simplified staff / note-lane view)
 8. Microphone fallback: monophonic first, then constrained candidate-template detection
 9. Polish: stats, weak spots, SRS, app icon/entitlements

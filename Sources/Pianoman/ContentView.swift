@@ -2,6 +2,7 @@ import Combine
 import Foundation
 import QuartzCore
 import SwiftUI
+import UniformTypeIdentifiers
 import PianomanCore
 import PianomanMedia
 
@@ -40,8 +41,29 @@ enum SessionFeedback: Equatable {
 /// Tools SDK does not ship the SwiftUI macro plugin.
 @MainActor
 final class SessionModel: ObservableObject {
-    let chapters = DrillLibrary.chapters
-    let drills = DrillLibrary.all
+    let builtInChapters = DrillLibrary.chapters
+
+    @Published private(set) var importedDrills: [Drill] = []
+    @Published var isShowingImporter = false
+    @Published var importError: String?
+
+    var chapters: [DrillChapter] {
+        var result = builtInChapters
+        if !importedDrills.isEmpty {
+            result.append(
+                DrillChapter(
+                    id: "imported",
+                    number: 0,
+                    title: "Imported music",
+                    subtitle: "Your MusicXML files",
+                    drills: importedDrills
+                )
+            )
+        }
+        return result
+    }
+
+    var drills: [Drill] { chapters.flatMap(\.drills) }
 
     @Published var drillIndex = 0 {
         didSet {
@@ -91,9 +113,10 @@ final class SessionModel: ObservableObject {
     @Published private(set) var audioIssue: String?
     @Published private(set) var automaticLatency: TimeInterval = 0
 
-    // Saved progress
+    // Saved progress and imported music
     @Published private(set) var progress = PracticeProgress()
     private let progressStore = ProgressStore()
+    private let importedStore = ImportedMusicStore()
 
     private var tempoDrillID: String?
     private var practice: StepPractice
@@ -107,9 +130,10 @@ final class SessionModel: ObservableObject {
     private var feedbackTask: Task<Void, Never>?
 
     init() {
-        practice = StepPractice(drill: drills[0])
+        practice = StepPractice(drill: DrillLibrary.all[0])
         cursorIndex = practice.cursorIndex
         progress = progressStore.load()
+        importedDrills = importedStore.loadAll()
 
         audioAvailable = sampler.ensureRunning()
         audioIssue = sampler.loadError
@@ -148,6 +172,9 @@ final class SessionModel: ObservableObject {
         }
         if args.contains("--start-tempo") {
             startTempo()
+        }
+        if let index = args.firstIndex(of: "--import"), index + 1 < args.count {
+            importMusicXMLFiles([URL(fileURLWithPath: args[index + 1])])
         }
     }
 
@@ -217,6 +244,35 @@ final class SessionModel: ObservableObject {
 
     func drillProgress(for drill: Drill) -> DrillProgress? {
         progress[drill.id]
+    }
+
+    // MARK: - MusicXML import
+
+    func importMusicXMLFiles(_ urls: [URL]) {
+        var firstImportedID: String?
+        var errors: [String] = []
+
+        for url in urls {
+            let didAccess = url.startAccessingSecurityScopedResource()
+            defer {
+                if didAccess { url.stopAccessingSecurityScopedResource() }
+            }
+            do {
+                let created = try importedStore.importFile(at: url)
+                if firstImportedID == nil {
+                    firstImportedID = created.first?.id
+                }
+            } catch {
+                errors.append("\(url.lastPathComponent): \(error.localizedDescription)")
+            }
+        }
+
+        importedDrills = importedStore.loadAll()
+        if let firstImportedID,
+           let index = drills.firstIndex(where: { $0.id == firstImportedID }) {
+            drillIndex = index
+        }
+        importError = errors.isEmpty ? nil : errors.joined(separator: "\n")
     }
 
     private func recordStepCompletion(for drillID: String) {
@@ -580,6 +636,23 @@ struct ContentView: View {
         } detail: {
             detail
         }
+        .fileImporter(
+            isPresented: $model.isShowingImporter,
+            allowedContentTypes: supportedImportTypes,
+            allowsMultipleSelection: true
+        ) { result in
+            switch result {
+            case .success(let urls):
+                model.importMusicXMLFiles(urls)
+            case .failure(let error):
+                model.importError = error.localizedDescription
+            }
+        }
+        .alert("Import failed", isPresented: importErrorPresented) {
+            Button("OK") { model.importError = nil }
+        } message: {
+            Text(model.importError ?? "")
+        }
         .background(
             KeyboardMonitor(
                 onKeyDown: { model.simulatorKeyDown($0) },
@@ -587,6 +660,26 @@ struct ContentView: View {
                 onArrow: { model.moveCursor(by: $0) }
             )
             .frame(width: 0, height: 0)
+        )
+    }
+
+    private var supportedImportTypes: [UTType] {
+        var types: [UTType] = [.xml]
+        if let musicxml = UTType(filenameExtension: "musicxml") {
+            types.append(musicxml)
+        }
+        if let mxl = UTType(filenameExtension: "mxl") {
+            types.append(mxl)
+        }
+        return types
+    }
+
+    private var importErrorPresented: Binding<Bool> {
+        Binding(
+            get: { model.importError != nil },
+            set: { newValue in
+                if !newValue { model.importError = nil }
+            }
         )
     }
 
@@ -629,11 +722,25 @@ struct ContentView: View {
                             sidebarRow(item)
                         }
                     } header: {
-                        Text("\(chapter.number) · \(chapter.title)")
+                        Text(chapter.number > 0 ? "\(chapter.number) · \(chapter.title)" : chapter.title)
                     }
                 }
             }
             .listStyle(.sidebar)
+
+            Divider()
+
+            Button {
+                model.isShowingImporter = true
+            } label: {
+                Label("Import MusicXML…", systemImage: "plus.circle")
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .help("Import a .musicxml, .xml or .mxl score")
         }
     }
 
