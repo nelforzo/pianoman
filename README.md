@@ -36,9 +36,11 @@ available MIDI/MusicXML sources**.
 
 ### Notation and views
 - Custom native engraver (Swift + Canvas) for a MusicXML/MIDI subset: treble and bass clefs,
-  key-signature-aware accidentals (sharps/flats/naturals, deduplicated per measure), time
-  signatures (including 3/4 and 12/8), whole–sixteenth note values with augmentation dots,
-  stems/flags, ledger lines, stacked chord noteheads with chord stems, vector rests, final double
+  key-signature symbols drawn on the staff plus key-aware accidentals (sharps/flats/naturals,
+  deduplicated per measure), time signatures (including 3/4 and 12/8, with two-digit widths),
+  whole–sixteenth note values with augmentation dots, stems and flags (two flags for sixteenths),
+  ledger lines, stacked chord noteheads with chord stems, second-offset chord heads and staggered
+  chord accidentals, dynamic vertical padding for extreme ledger notes, vector rests, final double
   bar, measure numbers, cursor band, and per-note hit/miss/wrong/completed colours.
 - **Continuous horizontal strip** — every sheet is one single line laid out left→right inside a
   horizontal `ScrollView`; the page does not scroll vertically. The strip auto-scrolls smoothly
@@ -224,8 +226,7 @@ macOS has no built-in score renderer, so the app has its own layout engine and e
   stems, vector rests, final double bar, measure numbers, cursor band and per-note colours,
   continuous horizontal single-line layout with auto-scroll, grand-staff brace + aligned
   barlines, and the piano-roll note-lane view.
-- **Not yet:** beams (sixteenths currently draw a single flag), key-signature symbols at the start
-  of the staff (accidentals are printed per measure), mid-score clef/key/time changes, slurs,
+- **Not yet:** beams (sixteenths draw two flags instead), mid-score clef/key/time changes, slurs,
   ties drawn as symbols, tuplets, ornaments, fingering hints, dynamics, multi-voice independent
   durations, and multi-line page layout (single strip is intentional).
 - **Escape hatches if full classical engraving is ever needed:** compile **Verovio** (C++,
@@ -294,8 +295,7 @@ Both-hands playback.
   - Gaps and under-filled measures are padded with rests; dotted note values are supported and
     rendered; accidentals are key-signature-aware (first per measure); unsupported durations
     (e.g. triplets) are approximated to the nearest standard value.
-  - Not yet: key-signature symbols at the start of the staff (accidentals are printed per
-    measure instead), mid-score clef/key/time changes, slurs, repeats expansion, C clefs, and
+  - Not yet: mid-score clef/key/time changes, slurs, repeats expansion, C clefs, and
     hands-together notation/judging (each staff is still a separate drill — though **Play** can
     sound both hands together, and the **Grand** view shows them as one grand staff).
   - `ImportedMusicStore` copies valid files to `~/Library/Application Support/Pianoman/Imported`
@@ -315,12 +315,13 @@ Both-hands playback.
 
 **Implemented** in `MIDIFileParser` + `MIDIImporter`:
 - Reads SMF formats 0 and 1 (ticks-per-quarter-note timing), running status, variable-length
-  deltas, note on/off pairing (velocity-0 note-on = off), tempo and time-signature meta events,
-  track names; ignores GM percussion (channel 10).
+  deltas, note on/off pairing (velocity-0 note-on = off), tempo, time-signature and key-signature
+  meta events, track names; ignores GM percussion (channel 10). The key signature is rendered on
+  the staff and drives flat/sharp spelling; the MIDI tempo becomes the drill's default BPM.
 - **Hand split:** `.automatic` uses separate tracks/channels when there is more than one note
-  stream — streams whose names contain right/left/treble/bass/RH/LH go to that hand, the rest are
-  sorted by mean pitch (lower → left, higher → right). A single stream (or a stream with no usable
-  side info) splits by pitch at middle C (60). The sidebar “MIDI hands” picker overrides this with
+  stream — streams whose names contain right/left/treble/bass/RH/LH/upper/lower go to that hand,
+  the rest are sorted by mean pitch (lower → left, higher → right). A single stream (or a stream
+  with no usable side info) splits by pitch at middle C (60). The sidebar “MIDI hands” picker overrides this with
   `.pitch(48/60/72)`; the choice is persisted and re-parses imported MIDI files.
 - **Quantization & chords:** onsets and durations round to `MIDIImportOptions.grid` (default
   0.25 beats = sixteenth note); leading silence is trimmed **once for the whole piece** so both
@@ -591,9 +592,9 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
 - **MIDI timing:** fixed 0.25-beat (sixteenth) quantization; fast 32nd-note ornaments and rubato
   performances get approximated or grouped; pickup measures are not aligned to real barlines;
   the quantization grid is not yet user-configurable.
-- **Engraving limits:** no beams (flags only), key-signature symbols, slurs/ties as symbols,
-  tuplets, dynamics, fingering, mid-score clef/key/time changes, or multi-voice independent
-  durations; single horizontal strip layout is intentional.
+- **Engraving limits:** no beams (flags only), slurs/ties as symbols, tuplets, dynamics,
+  fingering, mid-score clef/key/time changes, or multi-voice independent durations; single
+  horizontal strip layout is intentional.
 - **Fingering** is absent for imported repertoire (author for drills or add MusicXML/OMR data).
 - **Mic + speakers feedback loop:** when the microphone fallback lands, monitor playback through
   headphones only.
