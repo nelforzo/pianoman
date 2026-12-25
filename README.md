@@ -195,6 +195,25 @@ avoided almost entirely by using MIDI.
   backing tracks can sound through the piano itself while your playing comes back to the Mac.
 - Practical setup: headphones or speakers on the Casio, app UI on the MacBook, one USB cable.
 
+### Cables to buy (Amazon Japan links)
+
+The CDP-S110's USB port is **USB Type-B** (the square printer-style port); MacBooks use **USB-C**.
+A single 2 m USB-C→USB-B cable is the cleanest setup — no adapter needed.
+
+| What | Product | Link | Price* |
+| --- | --- | --- | --- |
+| **Recommended — one cable** | Elecom USB-C to USB-B, 2.0 m, USB 2.0 certified (`U2C-CB20NBK`) | <https://www.amazon.co.jp/dp/B0197AP69I> | ¥1,236 |
+| Alternative cable | UGREEN USB-B to USB-C, 2 m | <https://www.amazon.co.jp/dp/B086ZGKYH8> | ¥1,299 |
+| USB-A→USB-B cable, 2 m (only for the adapter setup) | Elecom USB 2.0 A-male to B-male (`U2C-BN20BK`) | <https://www.amazon.co.jp/dp/B00OPIFZ9O> | ¥588 |
+| USB-C male → USB-A female adapter | Amazon Basics USB-C (male) – USB-A (female), USB-IF certified | <https://www.amazon.co.jp/dp/B01GGKYXVE> | ¥628 |
+| Alternative adapter | Elecom USB(A female) – USB(C male) | <https://www.amazon.co.jp/dp/B01E33FLBW> | ¥1,061 |
+
+*Prices were checked on Amazon.co.jp while writing this; check the current price and stock before
+ordering. If you buy the recommended USB-C→USB-B cable you do **not** need an adapter — the
+adapter row is only for reusing a standard USB-A→USB-B cable with a USB-C Mac. USB 2.0 is plenty
+(MIDI data is tiny); don't pay extra for USB 3.x. While the cable is on its way, you can already
+practise with the computer-keyboard simulator below.
+
 The app must also be usable **before the piano arrives** via a computer-keyboard simulator
 (`A W S E D F T G Y H U J` → C4…B4).
 
