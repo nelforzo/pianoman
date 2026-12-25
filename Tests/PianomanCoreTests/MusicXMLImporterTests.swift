@@ -238,6 +238,12 @@ private let simpleTuneXML = """
     _ = try store.importFile(at: odeToJoyURL)
     #expect(store.loadAll().count == 2)
 
+    // Deleting by piece id removes the backing MusicXML file.
+    try store.removeFiles(forPieceID: "import-ode-to-joy-P1")
+    #expect(store.loadAll().isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("ode-to-joy.musicxml").path))
+    _ = try store.importFile(at: odeToJoyURL)
+
     // A bad file is rejected and not copied.
     let bad = directory.deletingLastPathComponent().appendingPathComponent("bad-\(UUID().uuidString).musicxml")
     try Data("nope".utf8).write(to: bad)

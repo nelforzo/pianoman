@@ -429,6 +429,45 @@ final class SessionModel: ObservableObject {
         importError = errors.isEmpty ? nil : errors.joined(separator: "\n")
     }
 
+    func deleteImportedPiece(_ group: ImportedPieceGroup) {
+        let previousDrillID = drills.indices.contains(drillIndex) ? drills[drillIndex].id : nil
+        let selectedWasDeleted = drill.pieceID == group.id
+        let drillIDs = group.drillIndices.compactMap { index -> String? in
+            drills.indices.contains(index) ? drills[index].id : nil
+        }
+
+        do {
+            try importedStore.removeFiles(forPieceID: group.id, midiOptions: midiImportOptions)
+        } catch {
+            importError = "Could not delete \(group.title): \(error.localizedDescription)"
+            return
+        }
+
+        for drillID in drillIDs {
+            progress[drillID] = nil
+        }
+        progressStore.save(progress)
+
+        stopPlayback()
+        stopTempo()
+        cancelTransientFeedback()
+        importedDrills = importedStore.loadAll(midiOptions: midiImportOptions)
+
+        let all = drills
+        guard !all.isEmpty else { return }
+
+        if !selectedWasDeleted,
+           let previousDrillID,
+           let index = all.firstIndex(where: { $0.id == previousDrillID }) {
+            if index != drillIndex {
+                drillIndex = index
+            }
+        } else {
+            drillIndex = min(drillIndex, all.count - 1)
+        }
+        resetPractice()
+    }
+
     /// Re-parses the imported library (e.g. after changing MIDI split options)
     /// and keeps the current selection when possible.
     private func reloadImportedDrills(selecting explicitID: String? = nil) {
@@ -988,7 +1027,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .pianomanImportScore)) { _ in
             model.isShowingImporter = true
         }
-        .alert("Import failed", isPresented: importErrorPresented) {
+        .alert("Library error", isPresented: importErrorPresented) {
             Button("OK") { model.importError = nil }
         } message: {
             Text(model.importError ?? "")
@@ -997,7 +1036,8 @@ struct ContentView: View {
             KeyboardMonitor(
                 onKeyDown: { model.simulatorKeyDown($0) },
                 onKeyUp: { model.simulatorKeyUp($0) },
-                onArrow: { model.moveCursor(by: $0) }
+                onArrow: { model.moveCursor(by: $0) },
+                onSpace: { model.togglePlayback() }
             )
             .frame(width: 0, height: 0)
         )
@@ -1191,6 +1231,11 @@ struct ContentView: View {
         }
         .tag(group.primaryIndex)
         .help(handNames.isEmpty ? group.title : "\(group.title) — \(handNames)")
+        .contextMenu {
+            Button("Delete from Library", role: .destructive) {
+                model.deleteImportedPiece(group)
+            }
+        }
     }
 
     // MARK: - Detail
@@ -1412,7 +1457,7 @@ struct ContentView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .help("Listen at \(Int(model.tempoBPM)) BPM (change the speed in Tempo mode)")
+                .help("Play/Stop (Space) · listens at \(Int(model.tempoBPM)) BPM — change the speed in Tempo mode")
 
                 if model.hasMultipleHands {
                     Toggle("Both hands", isOn: $model.playbackBothHands)
@@ -1454,7 +1499,7 @@ struct ContentView: View {
 
             Spacer()
 
-            Text(model.completed ? "Restart or pick another drill" : "← → browse")
+            Text(model.completed ? "Space play · restart or pick another drill" : "Space play · ← → browse")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
@@ -1529,7 +1574,7 @@ struct ContentView: View {
                     )
                 }
                 .disabled(active)
-                .help("Listen at \(Int(model.tempoBPM)) BPM")
+                .help("Listen (Space) · plays at \(Int(model.tempoBPM)) BPM")
 
                 if model.hasMultipleHands {
                     Toggle("Both hands", isOn: $model.playbackBothHands)

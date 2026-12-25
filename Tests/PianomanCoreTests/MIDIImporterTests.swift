@@ -339,6 +339,11 @@ private func trackName(_ name: String) -> [UInt8] {
     #expect(shifted.count == 1)
     #expect(shifted[0].id == "import-midi-little-song-right")
 
+    // Deleting by piece id removes the stored MIDI file.
+    try store.removeFiles(forPieceID: "import-midi-little-song")
+    #expect(store.loadAll().isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: directory.appendingPathComponent("little-song.mid").path))
+
     store.removeAll()
     #expect(store.loadAll().isEmpty)
 }

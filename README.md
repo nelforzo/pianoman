@@ -243,6 +243,9 @@ optional hands-separate filter. Selecting the row opens the right hand (or the o
 **Right hand | Left hand** segmented picker in the detail bar switches hands, and **Grand** view
 shows both while **Both hands** plays both. The row shows a check when all hands are completed
 (or `1/2` when only one is), the best Tempo percentage, and a tooltip listing the hands.
+Right-click an imported piece row for **Delete from Library**: it removes the app's stored copy
+(under `Application Support/Pianoman/Imported`) and its saved progress; the original file on disk
+elsewhere is untouched.
 
 ### ABC and JSON — best for *authoring drills*
 
@@ -321,8 +324,9 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
 - **Sound:** `PianoSampler` uses `AVAudioEngine` + `AVAudioUnitSampler` with the system DLS bank;
   simulated keys and hints sound through the Mac, real Casio input relies on the piano's own
   sound, and any connected MIDI destination also receives hint notes.
-- **Play / Listen (implemented):** the **Play** button in Step mode (and **Listen** in Tempo mode)
-  plays every note of the current drill — including imported MusicXML and MIDI files — through the
+- **Play / Listen (implemented):** **Space** toggles Play/Stop in both Step and Tempo modes
+  (ignored while a file picker or alert has focus), and the **Play** button in Step mode (and
+  **Listen** in Tempo mode) plays every note of the current drill — including imported MusicXML and MIDI files — through the
   sampler and any connected MIDI destination at the Tempo-mode BPM (40–160, default 72). The cursor
   follows the sounding note and the readout shows `▶ Playing G4 · 150 BPM`; judging is paused while
   listening; **Stop** releases held notes immediately; natural completion returns Step mode to the

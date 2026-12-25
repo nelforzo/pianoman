@@ -66,6 +66,27 @@ public struct ImportedMusicStore: Sendable {
         return try MusicXMLImporter.importFile(at: url)
     }
 
+    /// Deletes stored files that produce the given piece id. Files whose
+    /// drills belong to other pieces are left alone.
+    public func removeFiles(
+        forPieceID pieceID: String,
+        midiOptions: MIDIImportOptions = MIDIImportOptions()
+    ) throws {
+        guard let urls = try? FileManager.default.contentsOfDirectory(
+            at: directory,
+            includingPropertiesForKeys: nil
+        ) else {
+            return
+        }
+        for url in urls where Self.supportedExtensions.contains(url.pathExtension.lowercased()) {
+            guard let drills = try? Self.parse(url: url, midiOptions: midiOptions),
+                  drills.contains(where: { $0.pieceID == pieceID }) else {
+                continue
+            }
+            try FileManager.default.removeItem(at: url)
+        }
+    }
+
     public func removeAll() {
         try? FileManager.default.removeItem(at: directory)
     }
