@@ -5,19 +5,112 @@ play, tells you whether you hit the right notes, and advances the sheet. Built t
 **Casio CDP-S110** (88 weighted keys, USB-MIDI) and to support **classical repertoire from freely
 available MIDI/MusicXML sources**.
 
-> Status: **step 7 done** — steps 1–6 plus MIDI import and a note-lane view: a native Standard MIDI
-> File parser (formats 0/1, running status, running-length deltas, tempo/time-signature meta),
-> quantization, two-hand splitting (tracks/channels with name hints and mean-pitch grouping, or a
-> pitch split adjustable in the sidebar: Auto / C3 / C4 / C5), importer for `.mid`/`.midi` copied
-> into the imported library, a Staff | Lane view toggle with a piano-roll note view, and a
-> **Play** button that plays the whole drill (built-in or imported) at the Tempo-mode BPM with the
-> cursor following along. Imported two-hand pieces get a **Both hands** checkbox (off by default)
-> to play both hands together, and a **Grand** view that shows treble + bass as one grand staff
-> with brace and shared barlines. Sheets are a single continuous **horizontal strip** that
-> auto-scrolls with the cursor (no long vertical page), and each imported piece is **one sidebar
-> item** with a Right hand / Left hand picker in the header. Chords are preserved end to end
-> (import, layout/rendering, playback, Step and Tempo judging). Sample scores:
-> `Examples/ode-to-joy.musicxml`. The microphone fallback is still to come.
+> Status: **working native app** — the original build steps 1–7 are done, plus all subsequent
+> requested features: Find Music menu with download links, Play/Listen (Space to toggle) with
+> Both hands, grand-staff view, chord preservation (no missing notes), continuous horizontal
+> sheet strip with cursor auto-scroll, one sidebar item per imported piece with a hand picker,
+> right-click Delete from Library, and shared-origin MIDI timing. The only major planned feature
+> not yet implemented is the microphone fallback.
+
+## Implemented features (current build)
+
+### Practice
+- **Step mode** — the cursor waits on the expected note or chord; correct input advances (last
+  event → completed state), wrong notes flash red on the sheet and on-screen keyboard with
+  `✗ Heard G4 — play C4`, and the cursor stays. Chords accept their notes together or broken in
+  any order (with a “still need …” prompt). **Hear it** plays the expected note/chord through the
+  app sampler and any connected MIDI destination. **Restart** resets; ← → browse manually.
+- **Tempo mode** — sample-accurate metronome with a one-measure count-in, adjustable 40–160 BPM,
+  ±220 ms pitch/timing tolerance, nearest pending target matching, automatic output-latency
+  compensation plus a ±150 ms trim. Notes/chords turn green on hit / red on miss, extra notes flash
+  red, and the summary reports hits/total, accuracy, average timing error, late/early tendency,
+  missed and extra counts. Chords create one target per pitch and aggregate status per chord.
+- **Play / Listen** — the **Play** button (Step) / **Listen** button (Tempo) or **Space** plays the
+  current drill through the sampler and MIDI out at the Tempo-mode BPM. The cursor follows the
+  sounding note; judging pauses while listening; Stop releases notes; natural completion returns
+  Step mode to the first note. For imported two-hand pieces, a **Both hands** checkbox (off by
+  default) plays both hands together in sync; the cursor follows the selected hand.
+- **Progress** — saved to `~/Library/Application Support/Pianoman/progress.json`:
+  `stepCompleted`, best tempo accuracy/hits/total, `lastPracticed`. Sidebar rows show checks,
+  progress counts and best tempo percentages; the drill header repeats them as chips.
+
+### Notation and views
+- Custom native engraver (Swift + Canvas) for a MusicXML/MIDI subset: treble and bass clefs,
+  key-signature-aware accidentals (sharps/flats/naturals, deduplicated per measure), time
+  signatures (including 3/4 and 12/8), whole–sixteenth note values with augmentation dots,
+  stems/flags, ledger lines, stacked chord noteheads with chord stems, vector rests, final double
+  bar, measure numbers, cursor band, and per-note hit/miss/wrong/completed colours.
+- **Continuous horizontal strip** — every sheet is one single line laid out left→right inside a
+  horizontal `ScrollView`; the page does not scroll vertically. The strip auto-scrolls smoothly
+  to keep the cursor note in view during stepping, metronome targets and playback.
+- **Staff | Grand | Lane** view toggle:
+  - **Staff** — one hand on a single staff.
+  - **Grand** — imported two-hand pieces shown as a standard piano grand staff (brace, clefs/time
+    signatures on both staves, shared/aligned barlines, 50 pt gap, measure numbers once per
+    system, beat-aligned notes, shorter hand padded with whole-measure rests).
+  - **Lane** — a piano-roll note view (`NoteLaneLayout`): pitch rows, shaded black keys, C-row
+    labels, measure lines/numbers, duration-sized note bars, same cursor/tempo colours.
+- Rests are drawn as vector shapes because Apple Symbols lacks rest glyphs.
+
+### Import and library
+- **MusicXML** (`.musicxml`, `.xml`, `.mxl`) — native `XMLDocument` parser (`.mxl` unzipped and
+  `META-INF/container.xml` rootfile followed). Splits each part by `<staff>` into right (treble)
+  and left (bass) hand drills; keeps the first `<voice>` per staff; merges `<chord>` tones into
+  chord events (all pitches preserved); ties become rest gaps; grace notes ignored; rests fill
+  gaps; dotted values supported; `.mxl` supported; unsupported durations approximated.
+- **MIDI** (`.mid`, `.midi`) — native SMF parser (formats 0/1, running status, variable-length
+  deltas, tempo/time-signature/track-name meta, GM percussion ignored). Automatic hand split uses
+  right/left name hints and mean pitch; a single stream falls back to a pitch split at C4. The
+  sidebar **MIDI hands** picker (Auto / Split at C3 / C4 / C5) overrides this, persists, and
+  re-parses imported MIDI files. Quantizes to 0.25-beat grid; **leading silence is trimmed once
+  for the whole piece** so hands keep their relative timing; simultaneous notes become chord
+  events; durations snap to representable (dotted) values; sharps-only spelling.
+  - Checked against a real 1,242-note Chopin Nocturne Op.9 No.2 MIDI: **1,236 notes preserved**
+    (left hand 771/771; right hand 465/471 — the remaining 6 are same-pitch collisions inside one
+    sixteenth slot). Compared with a Kunst der Fuge edition (771 identical left-hand notes, 527
+    right-hand notes with extra ornaments, 536 tempo events) to confirm the file itself is clean.
+- **Library** — imported files are copied to
+  `~/Library/Application Support/Pianoman/Imported` and re-parsed on launch. Each imported piece
+  is **one sidebar row**; a **Right hand | Left hand** picker in the detail bar switches hands
+  (sidebar selection stays on the piece row). Right-click a piece row → **Delete from Library**
+  removes the stored copy and its saved progress; your original file elsewhere is untouched.
+- **Find Music menu** — **Import Score…** (⌘I) plus links opening in the browser, grouped into
+  Classical MIDI, Contemporary & General MIDI, and Scores & MusicXML.
+
+### Input, MIDI and sound
+- **CoreMIDI input** — every connected source is opened via CoreMIDI; device hot-plug refresh;
+  incremental running-status MIDI byte parser; per-source held-note tracking.
+- **MIDI output** — simulator keys, hints and playback are echoed to every connected destination
+  (so notes can sound through the Casio itself).
+- **Computer-keyboard simulator** — `A W S E D F T G Y H U J K` =
+  `C4 C♯4 D4 D♯4 E4 F4 F♯4 G4 G♯4 A4 A♯4 B4 C5`; on-screen one-octave keyboard shows computer
+  key labels, pressed keys and red wrong-note highlights.
+- **Keyboard shortcuts** — **Space** toggles Play/Stop (ignored while file picker/alerts have
+  focus), **← →** browse notes, letter keys play notes.
+- **Sound** — `AVAudioEngine` + `AVAudioUnitSampler` using the macOS General MIDI DLS bank
+  (`gs_instruments.dls`, program 0 piano); metronome clicks scheduled sample-accurately against
+  host time with `AVAudioPlayerNode`; output latency fed back into Tempo mode.
+
+### Curriculum
+- 12 built-in drills in 3 chapters (right hand C position, left hand C position in bass clef,
+  rhythm and 3/4) — see §6.
+
+### Build and tests
+- SwiftPM package (`PianomanCore`, `PianomanMedia`, `Pianoman`) + `scripts/bundle.sh`; no Xcode
+  needed. 65 Swift Testing tests cover layout, drills, parsers, judging, playback, progress and
+  import-store behaviour.
+
+### Requested changes delivered
+- Find Music menu with links to Piano MIDI, Kunst der Fuge, Classical Archives, Mutopia, BitMidi,
+  MIDIWorld, FreeMIDI, MuseScore, OpenScore and IMSLP.
+- Play/Listen button for imported MIDI and all drills, later extended with **Space** toggle and
+  **Both hands** playback.
+- Grand-staff view and chord support so Chopin-style MIDI files no longer lose notes; shared-origin
+  trimming keeps both hands aligned.
+- Continuous horizontal sheet with cursor auto-scroll instead of one long vertical page.
+- Imported pieces grouped as one sidebar row with a hand picker; right-click delete.
+- Chords preserved through import, rendering, playback, Step mode and Tempo mode; non-ASCII file
+  names no longer collide in piece ids.
 
 ## Quick start (no Xcode needed)
 
@@ -37,7 +130,21 @@ open build/Pianoman.app --args --mode tempo --bpm 120 --start-tempo
 # and optionally open the note-lane view
 open build/Pianoman.app --args --import "$PWD/Examples/ode-to-joy.musicxml"
 open build/Pianoman.app --args --import /path/to/piece.mid --view lane
+open build/Pianoman.app --args --import "$PWD/chopin_nocturne_op9_n2.mid" --view grand
 ```
+
+Controls in the running app:
+
+```
+Space            Play / Stop
+← →              browse notes (prev/next)
+A W S E D F …    play notes on the simulator (C4–C5)
+⌘I               Import Score…
+```
+
+The sidebar has built-in chapters plus **Imported music** (one row per imported piece; right-click
+→ Delete from Library). The detail bar has hand (Right/Left), view (Staff/Grand/Lane) and mode
+(Step/Tempo) pickers.
 
 ---
 
@@ -97,30 +204,33 @@ The app must also be usable **before the piano arrives** via a computer-keyboard
 
 | Layer | Technology |
 | --- | --- |
-| UI | SwiftUI (macOS 14+); notation drawn in a `Canvas` / CoreGraphics view |
-| Notation | Custom Swift engraver/renderer for a **MusicXML subset** + generated drills |
-| MIDI in/out | CoreMIDI (`MIDIInputPortCreateWithProtocol`, MIDI 1.0 UMP) or the `MIDIKit` SPM package |
-| Sound | `AVAudioEngine` + `AVAudioUnitSampler` with a bundled freely licensed SoundFont |
-| Playback / backing | `AVAudioSequencer` or scheduled `AVAudioPlayerNode` buffers; demos can also be sent as MIDI to the Casio |
-| Microphone | `AVAudioEngine` input tap + Accelerate (vDSP) FFT; constrained detection |
-| MusicXML / MIDI files | `XMLDocument`/`XMLParser` → internal model; small SMF parser (or MIDIKit) |
-| Persistence | SwiftData or SQLite for progress/stats; JSON for drill definitions |
-| Packaging | SwiftPM executable + `scripts/bundle.sh` → `build/Pianoman.app`; Info.plist with `NSMicrophoneUsageDescription`; ad-hoc `codesign` |
+| UI | SwiftUI (macOS 14+); notation drawn in `Canvas`/CoreGraphics; `ObservableObject` + `@StateObject` (CLT SDK lacks the SwiftUI macro plugin) |
+| Notation | Custom Swift layout engine + renderer; Staff, Grand staff and Note-lane views |
+| MIDI in/out | CoreMIDI (`MIDIClientCreate`/`MIDIInputPortCreate` with C callbacks) + custom MIDI byte parser |
+| Sound | `AVAudioEngine` + `AVAudioUnitSampler`; system GM DLS bank (`gs_instruments.dls`, piano program 0) |
+| Metronome / playback | `AVAudioPlayerNode` host-time scheduled clicks; timer-driven note playback in the model |
+| Microphone | *(planned)* `AVAudioEngine` input tap + Accelerate/vDSP FFT; constrained detection |
+| File formats | Foundation `XMLDocument` (MusicXML); custom SMF parser (MIDI); `ImportedMusicStore` copies into Application Support |
+| Persistence | JSON at `~/Library/Application Support/Pianoman/progress.json` |
+| Packaging | SwiftPM + `scripts/bundle.sh` → `build/Pianoman.app`; hand-written Info.plist (incl. `NSMicrophoneUsageDescription`); ad-hoc `codesign` |
 
 ### The one real cost: notation rendering
 
-macOS has no built-in score renderer, so a pure native app needs its own. Keep the scope tight:
+macOS has no built-in score renderer, so the app has its own layout engine and engraver.
 
-- **MVP engraver subset:** single and grand staff, treble/bass clef, key and time signatures,
-  noteheads/dots/accidentals, stems, beams (eighth/sixteenth), rests, simple ties, chords (single
-  voice per staff), cursor and per-note highlight/colour. That is enough for every drill and for
-  beginner-level repertoire extracted bar-by-bar from MusicXML.
-- **Not initially:** slurs, ornaments, cross-staff beaming, tuplets, multi-voice piano textures,
-  automatic line breaking for dense scores.
+- **Implemented subset:** single and grand staff, treble/bass clefs, time signatures (e.g. 3/4,
+  12/8), key-signature-aware accidentals (♯/♭/♮ deduplicated per measure), whole through
+  sixteenth note values with dots, stems/flags, ledger lines, stacked chord noteheads with chord
+  stems, vector rests, final double bar, measure numbers, cursor band and per-note colours,
+  continuous horizontal single-line layout with auto-scroll, grand-staff brace + aligned
+  barlines, and the piano-roll note-lane view.
+- **Not yet:** beams (sixteenths currently draw a single flag), key-signature symbols at the start
+  of the staff (accidentals are printed per measure), mid-score clef/key/time changes, slurs,
+  ties drawn as symbols, tuplets, ornaments, fingering hints, dynamics, multi-voice independent
+  durations, and multi-line page layout (single strip is intentional).
 - **Escape hatches if full classical engraving is ever needed:** compile **Verovio** (C++,
   LGPL — check its MusicXML support) into an XCFramework and render its SVG; or embed a
-  `WKWebView` *only for the score pane*. Both keep the app itself native — but neither is needed
-  for the MVP.
+  `WKWebView` *only for the score pane*. Both keep the app native, but neither is needed now.
 
 ### Build without Xcode
 
@@ -129,7 +239,7 @@ in `~/Developer` (Quilt: SwiftPM + `scripts/bundle.sh`; loom: `Makefile` + `swif
 
 - `Package.swift` (swift-tools 6.0, `.macOS(.v14)`), targets:
   - `PianomanCore` — model, drill definitions, MusicXML/MIDI parsers, judging engine (unit-testable)
-  - `PianomanMedia` — CoreMIDI, `AVAudioEngine`/sampler, mic capture + detection
+  - `PianomanMedia` — CoreMIDI input/output, `AVAudioEngine` sampler, metronome (mic capture is planned)
   - `Pianoman` — SwiftUI executable (`@main` App; `NSPrincipalClass = NSApplication` in Info.plist)
 - Tests with `swift test` (Swift Testing). On a CLT-only machine the Testing macro plugin lives at
   `/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing` and needs
@@ -140,7 +250,7 @@ in `~/Developer` (Quilt: SwiftPM + `scripts/bundle.sh`; loom: `Makefile` + `swif
   3. write `Info.plist`: bundle id, `LSMinimumSystemVersion 14.0`, `NSPrincipalClass NSApplication`,
      `LSApplicationCategoryType public.app-category.music`, **`NSMicrophoneUsageDescription`**,
      optional document types for `.musicxml`/`.mxl`/`.mid`
-  4. copy the SoundFont (and any asset bundle) into `Resources`
+  4. copy any resource bundle into `Resources` (the sampler currently uses the system DLS bank)
   5. `codesign --force --sign - build/Pianoman.app` (ad-hoc), `codesign --verify --strict`
 - `swift run Pianoman` for quick dev loops; `open build/Pianoman.app` for the real thing
   (mic TCC prompts behave best when launched as a bundle).
@@ -154,12 +264,18 @@ in `~/Developer` (Quilt: SwiftPM + `scripts/bundle.sh`; loom: `Makefile` + `swif
 
 Everything the app plays and judges is normalized to one internal **event list**:
 
-```
-event = { id, pitches[], startBeat, durationBeats, hand: 'L'|'R', finger?, staff?, sourceNoteRef? }
+```swift
+ScoreNote { pitches: [Pitch]; value: NoteValue; dots: Int }   // empty pitches = rest
+DrillNote { index; note: ScoreNote; measureIndex; beatInMeasure; globalBeat }
+Drill     { id; title; detail; clef; keySignatureFifths; timeSignature;
+            measures; notes; pieceID?; hand? }
 ```
 
-The **notation view** (what you see) and the **sequencer** (what is expected when) are both built
-from this list. Imports just need to produce it.
+`ScoreNote` carries a pitch list so chords are first-class. The **notation views** (Staff, Grand,
+Lane), **StepPractice**, **TempoPractice** and **ScorePlayback** are all built from the same
+`Drill`; importers just need to produce it. Imported hand drills from the same file share
+`pieceID` and carry `hand` (`.right`/`.left`), which powers the Grand view, the hand picker and
+Both-hands playback.
 
 ### MusicXML — best for *showing* sheet music
 
@@ -217,9 +333,14 @@ from this list. Imports just need to produce it.
   `import-midi-<name>-right` / `-left`).
   - Checked against a real 1,242-note Chopin Nocturne MIDI: **1,236 notes preserved** (left hand
     771/771; right hand 465/471, the remaining 6 being same-pitch notes colliding inside one
-    sixteenth grid slot).
+    sixteenth grid slot). A second edition from Kunst der Fuge (`nocturne_9_2_(c)unknown.mid`,
+    5 tracks, 527 right-hand notes with extra ornaments, 536 tempo events) has the identical 771
+    left-hand notes and the same 0.5-beat right-pickup / left-entry offset — confirming the
+    source file has no missing bars, and that trimming silence piece-wide (not per hand) is what
+    keeps the hands aligned.
 - **Not yet:** format 2 / SMPTE timing, a UI for the quantization grid, exact grand-staff
-  engraving, pickup-measure alignment, or pairing a MIDI with a MusicXML of the same piece.
+  engraving, pickup-measure barline alignment, finer 32nd/triplet quantization of ornaments, or
+  pairing a MIDI with a MusicXML of the same piece.
 
 ### Staff / Grand / Lane view
 
@@ -312,6 +433,8 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
   A4 A♯4 B4 C5` (white keys `A S D F G H J K`). Held keys are shown on the on-screen keyboard.
 - Both sources feed the same `NoteInputEvent` stream; a note held by MIDI and the simulator is
   tracked per source so releasing one does not clear the other.
+- **Keyboard shortcuts:** `Space` toggles Play/Stop (the local key monitor ignores events from
+  file-picker/alert windows), `←`/`→` browse the cursor, and mapped letters play simulator notes.
 
 ### Judging
 
@@ -358,10 +481,9 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
   each chord tone is a target at the same time, and per-note status aggregates chord tones for the
   green/red display. In Step mode a chord requires all its pitches (any order or together), and
   playback sounds all chord tones and shows stacked noteheads.
-- **Hands separately / together**, slow tempo, loop a bar, show note names toggle, fingering hints,
-  count-in.
-- Error classes tracked per note: wrong, missed, extra, late, early → weak-spot review and spaced
-  repetition.
+- **Not yet for practice:** hands-together judging (Step/Tempo still judge the selected hand;
+  **Grand** view and **Both hands** playback are available), loop a bar, show-note-names toggle,
+  fingering hints, per-note stats/weak-spot review and spaced repetition, eighth-note beaming.
 
 ---
 
@@ -390,16 +512,17 @@ The app should teach, not just grade. Short drills with pass criteria and spaced
 - Longer phrase — right hand, eight measures
 
 Progress is saved per drill in `~/Library/Application Support/Pianoman/progress.json`:
-`stepCompleted`, best tempo accuracy/hits/total, and `lastPracticed`. The sidebar shows a green
-check for completed step-mode drills and the best tempo percentage; the drill header repeats them
-as chips.
+`stepCompleted`, best tempo accuracy/hits/total, and `lastPracticed`. Built-in sidebar rows show a
+green check and best tempo percentage; imported pieces show a per-piece summary (check when all
+hands are completed, `1/2` when one is) and clear their progress when deleted from the library.
 
 ### Roadmap
 
 1. Keyboard geography, find C, finger numbers, hand position (no notation yet)
 2. ~~Right hand, treble clef C-position (C4–G4), quarter/half notes, 4/4~~ — done
 3. ~~Left hand, bass clef C-position (C3–G3)~~ — done
-4. Both hands, five-finger patterns, parallel and contrary motion (needs grand-staff support)
+4. Both hands, five-finger patterns, parallel and contrary motion (grand-staff *view* done;
+   hands-together *judging* still needed)
 5. Rhythm: clapping, eighth notes (needs beaming), rests, 3/4 (done), metronome work (done)
 6. Note-reading flashcards and interval recognition (timed, gets faster)
 7. Scales C/G/F, one octave → two, hands together; arpeggios; cadences
@@ -440,14 +563,39 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
 7. ~~MIDI import (quantize, tempo, hand split, simplified staff / note-lane view)~~ — **done**
    (`MIDIFileParser` formats 0/1; `MIDIImporter` quantization, name-hint/mean-pitch track split and
    pitch split; sidebar “MIDI hands” picker persisted; `.mid`/`.midi` in `ImportedMusicStore`;
-   `NoteLaneLayout` + `NoteLaneSheet` with Staff | Lane toggle).
-8. Microphone fallback: monophonic first, then constrained candidate-template detection
-9. Polish: stats, weak spots, SRS, app icon/entitlements
+   `NoteLaneLayout` + `NoteLaneSheet`; later extended with chords, shared-origin trimming and the
+   **Staff | Grand | Lane** toggle).
+8. ~~Requested refinements after step 7~~ — **done**
+   - **Find Music** menu: Import Score… (⌘I) + browser links to Piano MIDI, Kunst der Fuge,
+     Classical Archives, Mutopia, BitMidi, MIDIWorld, FreeMIDI, MuseScore, OpenScore, IMSLP.
+   - **Play / Listen** button + **Space** toggle; **Both hands** playback (off by default).
+   - **Grand staff** view (brace, paired staves, aligned barlines) and continuous **horizontal
+     strip** with cursor auto-scroll.
+   - **Chords preserved** end to end (layout, rendering, playback, Step/Tempo judging); Chopin
+     Nocturne 1,236/1,242 notes preserved instead of 783.
+   - One **sidebar row per imported piece** with Right/Left hand picker; right-click **Delete
+     from Library**.
+   - Bug fixes: piece-wide silence trim keeps hands aligned (right pickup / left entry 0.5 beat),
+     non-ASCII filenames keep distinct piece ids, rest glyphs drawn as vectors.
+9. Microphone fallback (planned): monophonic first, then constrained candidate-template detection.
+10. Polish (planned): stats, weak spots, SRS, app icon/entitlements, beams/fingering/key-signature
+    symbols, hands-together judging.
 
-## 8. Open questions / risks
+## 8. Remaining work / known limitations
 
-- MIDI-to-staff quality for polyphonic classical pieces (pair with MusicXML to sidestep).
-- Hand-split heuristics for single-track MIDIs (allow manual correction).
-- Fingering generation for arbitrary repertoire (out of scope initially; source from MusicXML or omit).
-- Latency calibration and rhythm tolerance tuning for microphone input.
-- Mic + speakers feedback loop: if using mic, monitor playback through headphones only.
+- **Microphone fallback** is not implemented yet (MIDI input works; system DLS piano plays
+  simulator/hints/backups).
+- **Hands-together judging:** Step and Tempo modes still judge one hand at a time; the Grand view
+  shows both hands and Both-hands playback sounds both. A combined judge needs multi-staff
+  matching (notes/chords from both hands).
+- **MIDI timing:** fixed 0.25-beat (sixteenth) quantization; fast 32nd-note ornaments and rubato
+  performances get approximated or grouped; pickup measures are not aligned to real barlines;
+  the quantization grid is not yet user-configurable.
+- **Engraving limits:** no beams (flags only), key-signature symbols, slurs/ties as symbols,
+  tuplets, dynamics, fingering, mid-score clef/key/time changes, or multi-voice independent
+  durations; single horizontal strip layout is intentional.
+- **Fingering** is absent for imported repertoire (author for drills or add MusicXML/OMR data).
+- **Mic + speakers feedback loop:** when the microphone fallback lands, monitor playback through
+  headphones only.
+- **Copyright:** public-domain compositions do not imply public-domain modern engravings or MIDI
+  files; personal use only, prefer CC0/PD/CC-BY sources when sharing.
