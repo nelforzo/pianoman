@@ -80,6 +80,13 @@ public enum MIDIImporter {
 
         guard !streams.isEmpty else { throw MIDIImportError.noNotes }
 
+        // Trim leading silence once for the whole piece so both hands keep
+        // their true relative timing (e.g. a left hand entering half a beat
+        // after a right-hand pickup must not be shifted to beat 0).
+        let grid = options.grid
+        let rawMinStart = streams.flatMap(\.notes).map(\.start).min() ?? 0
+        let origin = (rawMinStart / grid).rounded() * grid
+
         var rightNotes: [BeatNote] = []
         var leftNotes: [BeatNote] = []
 
@@ -142,6 +149,7 @@ public enum MIDIImporter {
             handKey: "right",
             hand: .right,
             clef: .treble,
+            origin: origin,
             baseTitle: baseTitle,
             idPrefix: idPrefix,
             detail: "MIDI import\(tempoText)",
@@ -157,6 +165,7 @@ public enum MIDIImporter {
             handKey: "left",
             hand: .left,
             clef: .bass,
+            origin: origin,
             baseTitle: baseTitle,
             idPrefix: idPrefix,
             detail: "MIDI import\(tempoText)",
@@ -199,6 +208,7 @@ public enum MIDIImporter {
         handKey: String,
         hand: DrillHand,
         clef: Clef,
+        origin: Double,
         baseTitle: String,
         idPrefix: String,
         detail: String,
@@ -209,19 +219,12 @@ public enum MIDIImporter {
 
         let grid = options.grid
         var quantized = input.map { note in
-            let start = max(0, (note.start / grid).rounded() * grid)
-            var end = (note.end / grid).rounded() * grid
+            let start = max(0, ((note.start - origin) / grid).rounded() * grid)
+            var end = ((note.end - origin) / grid).rounded() * grid
             if end <= start + 1e-9 {
                 end = start + grid
             }
             return BeatNote(pitch: note.pitch, start: start, end: end)
-        }
-
-        // Trim leading silence.
-        if let minStart = quantized.map(\.start).min(), minStart > 1e-9 {
-            quantized = quantized.map {
-                BeatNote(pitch: $0.pitch, start: $0.start - minStart, end: $0.end - minStart)
-            }
         }
 
         // Sort by onset and group simultaneous notes into chords so every

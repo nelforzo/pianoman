@@ -197,13 +197,15 @@ private func trackName(_ name: String) -> [UInt8] {
     #expect(right.title == "Split Test — Right hand")
     #expect(left.title == "Split Test — Left hand")
 
-    // Right: C4 at beat 1, G4 at beat 2 → trimmed and padded to one 4/4 measure.
-    #expect(right.notes.map(\.note.isRest) == [false, false, true])
+    // Right: leading silence belongs to the shared piece timeline, so C4 stays
+    // at beat 1 and G4 at beat 2 (quarter rest before, quarter rest after).
+    #expect(right.notes.map(\.note.isRest) == [true, false, false, true])
     #expect(right.notes.compactMap { $0.note.pitch?.displayName } == ["C4", "G4"])
-    #expect(right.notes[0].beatInMeasure == 0)
+    #expect(right.notes[0].note.value == .quarter)
     #expect(right.notes[1].beatInMeasure == 1)
-    #expect(right.notes[2].note.value == .half)
     #expect(right.notes[2].beatInMeasure == 2)
+    #expect(right.notes[3].note.value == .quarter)
+    #expect(right.notes[3].beatInMeasure == 3)
 
     // Left: E3 at 0 and 3, with a half rest between.
     #expect(left.notes.map(\.note.isRest) == [false, true, false])
@@ -261,8 +263,15 @@ private func trackName(_ name: String) -> [UInt8] {
     #expect(abs(right.notesByMeasure[0].reduce(0.0) { $0 + $1.note.beats } - 4.0) < 1e-9)
 
     let left = drills[1]
-    #expect(left.notes.compactMap { $0.note.pitch?.displayName } == ["C3", "G2"])
-    #expect(left.notes.map(\.note.value) == [.half, .half])
+    // Left hand enters at beat 2 (shared piece origin), not shifted to beat 0.
+    #expect(left.notes.first?.note.isRest == true)
+    #expect(left.notes.first?.note.value == .half)
+    let leftAttacks = left.notes.filter { !$0.note.isRest }
+    #expect(leftAttacks.compactMap { $0.note.pitch?.displayName } == ["C3", "G2"])
+    #expect(leftAttacks.map(\.note.value) == [.half, .half])
+    #expect(leftAttacks.map(\.beatInMeasure) == [2, 0])
+    #expect(left.notesByMeasure[0].count == 2)
+    #expect(left.notesByMeasure[1].count == 2)
 }
 
 @Test func midiImportUsesTrackNameHintsAndTimeSignature() throws {
@@ -350,4 +359,49 @@ private func trackName(_ name: String) -> [UInt8] {
     #expect(first[0].pieceID != nil)
     #expect(first[0].pieceID != second[0].pieceID)
     #expect(first[0].id != second[0].id)
+}
+
+@Test func midiImportKeepsHandsAlignedWhenOneStartsLater() throws {
+    // Right hand starts at beat 0; left hand enters exactly 0.5 beat later,
+    // like the Chopin Nocturne pickup (ppq 4 → 1 tick = 0.25 beat).
+    let rightTrack: [MIDIEvent] = [
+        (0, timeSig44),
+        (0, trackName("Right Hand")),
+        (0, mOn(70)), (2, mOff(70)),
+        (0, mOn(79)), (8, mOff(79)),
+    ]
+    let leftTrack: [MIDIEvent] = [
+        (0, trackName("Left Hand")),
+        (2, mOn(39)), (2, mOff(39)), // starts at tick 2 = 0.5 beat
+        (0, mOn(55)), (4, mOff(55)),
+        (0, mOn(63)), (4, mOff(63)),
+    ]
+    let drills = try MIDIImporter.importData(
+        smf(format: 1, ppq: 4, tracks: [rightTrack, leftTrack]),
+        fileName: "pickup.mid"
+    )
+    #expect(drills.count == 2)
+    let right = drills[0]
+    let left = drills[1]
+
+    // Right starts at beat 0 with an eighth note.
+    #expect(right.notes[0].note.isRest == false)
+    #expect(right.notes[0].note.pitch?.midi == 70)
+    #expect(right.notes[0].beatInMeasure == 0)
+    #expect(right.notes[0].note.value == .eighth)
+
+    // Left keeps its 0.5-beat late entry: eighth rest first, then the bass note.
+    #expect(left.notes[0].note.isRest == true)
+    #expect(left.notes[0].beatInMeasure == 0)
+    #expect(left.notes[0].note.value == .eighth)
+    #expect(left.notes[1].note.pitch?.midi == 39)
+    #expect(left.notes[1].beatInMeasure == 0.5)
+    #expect(left.notes[1].note.value == .eighth)
+
+    // Combined playback starts the right hand 0.5 beat before the left.
+    let playback = ScorePlayback(drills: [right, left], bpm: 60, leadIn: 0)
+    let firstRight = playback.notes.first { $0.drillID == right.id }
+    let firstLeft = playback.notes.first { $0.drillID == left.id }
+    #expect(firstRight?.startTime == 0)
+    #expect(firstLeft?.startTime == 0.5)
 }

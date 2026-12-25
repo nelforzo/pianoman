@@ -207,8 +207,10 @@ from this list. Imports just need to produce it.
   side info) splits by pitch at middle C (60). The sidebar “MIDI hands” picker overrides this with
   `.pitch(48/60/72)`; the choice is persisted and re-parses imported MIDI files.
 - **Quantization & chords:** onsets and durations round to `MIDIImportOptions.grid` (default
-  0.25 beats = sixteenth note); leading silence is trimmed; rests fill gaps and pad measures to
-  the time signature. Simultaneous notes become **chord events** with all pitches preserved
+  0.25 beats = sixteenth note); leading silence is trimmed **once for the whole piece** so both
+  hands share the same time origin (a left hand entering half a beat after a right-hand pickup
+  stays at beat 0.5 instead of being shifted to beat 0); rests fill gaps and pad measures to the
+  time signature. Simultaneous notes become **chord events** with all pitches preserved
   (durations are clamped at the next onset; same-pitch notes inside one grid slot merge). Notes get
   sharps-only spelling and durations snap to the nearest representable (dotted) value that fits.
   Drills are titled from the file name (`Midi Demo — Right hand` / `Left hand`, ids
