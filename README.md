@@ -13,9 +13,11 @@ available MIDI/MusicXML sources**.
 > **Play** button that plays the whole drill (built-in or imported) at the Tempo-mode BPM with the
 > cursor following along. Imported two-hand pieces get a **Both hands** checkbox (off by default)
 > to play both hands together, and a **Grand** view that shows treble + bass as one grand staff
-> with brace and shared barlines. Chords are preserved end to end (import, layout/rendering,
-> playback, Step and Tempo judging). Sample scores: `Examples/ode-to-joy.musicxml`. The microphone
-> fallback is still to come.
+> with brace and shared barlines. Sheets are a single continuous **horizontal strip** that
+> auto-scrolls with the cursor (no long vertical page), and each imported piece is **one sidebar
+> item** with a Right hand / Left hand picker in the header. Chords are preserved end to end
+> (import, layout/rendering, playback, Step and Tempo judging). Sample scores:
+> `Examples/ode-to-joy.musicxml`. The microphone fallback is still to come.
 
 ## Quick start (no Xcode needed)
 
@@ -217,13 +219,28 @@ from this list. Imports just need to produce it.
 - **Not yet:** format 2 / SMPTE timing, a UI for the quantization grid, exact grand-staff
   engraving, pickup-measure alignment, or pairing a MIDI with a MusicXML of the same piece.
 
-### Staff / Lane view
+### Staff / Grand / Lane view
 
-A `Staff | Lane` toggle in the detail bar switches between the engraved staff and a piano-roll
-**note-lane view** (`NoteLaneLayout` + `NoteLaneView`): pitch rows top-to-bottom (C rows labelled,
-black-key rows shaded), measure lines/numbers, note bars sized by duration, with the same cursor
-highlight and tempo hit/miss colours. Useful for MIDI imports and dense rhythms; staff view is
-still the default.
+Sheets are laid out as one continuous horizontal line per piece and live in a horizontal
+`ScrollView` (`HorizontalSheetStrip`); the page itself does not scroll vertically. Whenever the
+cursor moves (arrow keys, Step advance, Tempo target, playback), the strip scrolls smoothly to
+keep the highlighted note in view. Short drills fill the available width; long pieces extend to
+the right so there is no dense multi-line page.
+
+`Staff | Grand | Lane` in the detail bar switches between the engraved single staff, the paired
+grand staff, and a piano-roll **note-lane view** (`NoteLaneLayout` + `NoteLaneView`): pitch rows
+top-to-bottom (C rows labelled, black-key rows shaded), measure lines/numbers, note bars sized by
+duration, with the same cursor highlight and tempo hit/miss colours. Useful for MIDI imports and
+dense rhythms; staff view is still the default.
+
+### Imported pieces in the sidebar
+
+Each imported file is grouped into **one sidebar row** (title from the file/work title) rather
+than a separate row per hand, matching how piano apps and method books treat a piece with an
+optional hands-separate filter. Selecting the row opens the right hand (or the only hand); a
+**Right hand | Left hand** segmented picker in the detail bar switches hands, and **Grand** view
+shows both while **Both hands** plays both. The row shows a check when all hands are completed
+(or `1/2` when only one is), the best Tempo percentage, and a tooltip listing the hands.
 
 ### ABC and JSON — best for *authoring drills*
 
@@ -316,13 +333,13 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
   timelines are unit-tested; piece ids preserve non-ASCII filenames so different pieces never
   group together.
 - **Grand staff view (implemented):** for a two-hand imported piece, the `Staff | Grand | Lane`
-  toggle gains **Grand**: treble and bass are laid out as paired systems (like standard piano
+  toggle gains **Grand**: treble and bass are laid out as one paired system (like standard piano
   notation — brace on the left, clefs/time signatures on both staves, aligned barlines, measure
-  numbers once per system, notes aligned by beat). `GrandStaffLayout` reuses the single-staff
-  layout for each hand, pads the shorter hand with whole-measure rests, and vertically pairs the
-  systems; `GrandStaffSheet` draws both plus the brace and connected barlines. The cursor follows
-  the selected hand; hands-together *judging* is still per hand (Step/Tempo modes practice one
-  hand at a time).
+  numbers once per system, notes aligned by beat) on a single horizontal strip that scrolls with
+  the cursor. `GrandStaffLayout` reuses the single-staff layout for each hand, pads the shorter
+  hand with whole-measure rests, and vertically pairs the staves (50 pt gap); `GrandStaffSheet`
+  draws both plus the brace and connected barlines. The cursor follows the selected hand;
+  hands-together *judging* is still per hand (Step/Tempo modes practice one hand at a time).
 - **Tempo mode (implemented):** one measure of count-in clicks, then the drill runs at the chosen
   BPM (40–160). Each note has a target time = count-in end + global beat × 60/BPM + latency offset;
   a played note within ±220 ms of a pending target with the same pitch is a hit (nearest pending
