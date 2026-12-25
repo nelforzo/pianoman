@@ -78,6 +78,15 @@ public struct NoteLaneLayout: Sendable {
         self.bars = builtBars
     }
 
+    /// Preferred single-line width for a note-lane strip (enough room per beat
+    /// to be readable; the view scrolls horizontally when wider than available).
+    public static func preferredWidth(for drill: Drill, beatWidth: CGFloat = 40) -> CGFloat {
+        let beatsPerMeasure = max(drill.timeSignature.beatsPerMeasure, 0.25)
+        let measures = max(drill.measureCount, 1)
+        let totalBeats = Double(measures) * beatsPerMeasure
+        return 36 + 14 + CGFloat(totalBeats) * beatWidth + 1
+    }
+
     public func x(forBeat beat: Double) -> CGFloat {
         let drawWidth = max(pageWidth - leftMargin - rightMargin, 1)
         return leftMargin + CGFloat(beat / totalBeats) * drawWidth

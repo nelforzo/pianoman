@@ -71,6 +71,19 @@ public struct GrandStaffLayout: Sendable {
     public let size: CGSize
     public let braceX: CGFloat
 
+    /// Width needed to lay both staves out on one continuous horizontal line.
+    public static func singleLineWidth(
+        rightDrill: Drill,
+        leftDrill: Drill,
+        metrics: NotationMetrics = NotationMetrics()
+    ) -> CGFloat {
+        let measures = max(rightDrill.measureCount, leftDrill.measureCount, 1)
+        let beats = max(rightDrill.timeSignature.beatsPerMeasure, leftDrill.timeSignature.beatsPerMeasure, 0.25)
+        return metrics.leadingMargin + metrics.trailingMargin
+            + metrics.clefWidth + metrics.timeSignatureWidth
+            + CGFloat(measures) * metrics.measureWidth(beats: beats) + 1
+    }
+
     public init(
         rightDrill: Drill,
         leftDrill: Drill,

@@ -53,6 +53,64 @@ func practiceCursorColor(
     }
 }
 
+/// Horizontal single-line strip for a sheet card: scrolls horizontally and
+/// keeps the cursor anchor in view. Content is inset so the card shadow is
+/// not clipped by the scroll view.
+struct HorizontalSheetStrip<Content: View>: View {
+    let cardWidth: CGFloat
+    let cardHeight: CGFloat
+    let cursorX: CGFloat?
+    let scrollTrigger: String
+    @ViewBuilder let content: () -> Content
+
+    private let inset: CGFloat = 14
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: true) {
+                ZStack(alignment: .topLeading) {
+                    content()
+                        .frame(width: cardWidth, height: cardHeight)
+                        .padding(inset)
+
+                    if let cursorX {
+                        // Use layout width (not .offset) so ScrollViewReader knows
+                        // the real horizontal position of the anchor.
+                        HStack(spacing: 0) {
+                            Color.clear
+                                .frame(width: max(cursorX + inset, 0), height: 1)
+                            Color.clear
+                                .frame(width: 1, height: 1)
+                                .id("cursor-anchor")
+                        }
+                        .frame(height: 1, alignment: .leading)
+                    }
+                }
+                .frame(width: cardWidth + inset * 2, height: cardHeight + inset * 2, alignment: .topLeading)
+            }
+            .onAppear {
+                scroll(proxy, animated: false)
+            }
+            .onChange(of: scrollTrigger) { _, _ in
+                scroll(proxy, animated: true)
+            }
+        }
+    }
+
+    private func scroll(_ proxy: ScrollViewProxy, animated: Bool) {
+        guard cursorX != nil else { return }
+        guard animated else {
+            DispatchQueue.main.async {
+                proxy.scrollTo("cursor-anchor", anchor: .center)
+            }
+            return
+        }
+        withAnimation(.easeInOut(duration: 0.2)) {
+            proxy.scrollTo("cursor-anchor", anchor: .center)
+        }
+    }
+}
+
 /// A paper card containing the engraved drill.
 struct NotationSheet: View {
     let drill: Drill
@@ -68,37 +126,51 @@ struct NotationSheet: View {
 
     var body: some View {
         let palette = NotationPalette(colorScheme: colorScheme)
-        let pageWidth = max(maxWidth - padding * 2, 300)
+        let viewportPageWidth = max(maxWidth - padding * 2, 300)
+        let pageWidth = max(viewportPageWidth, NotationLayout.singleLineWidth(for: drill))
         let layout = NotationLayout(drill: drill, pageWidth: pageWidth)
         let cursorColor = practiceCursorColor(
             state: cursorState,
             palette: palette,
             colorScheme: colorScheme
         )
-
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(palette.paper)
-
-            Canvas { context, _ in
-                NotationRenderer.draw(
-                    &context,
-                    layout: layout,
-                    cursorIndex: cursorIndex,
-                    cursorColor: cursorColor,
-                    noteColors: noteColors,
-                    palette: palette
-                )
-            }
-            .frame(width: layout.size.width, height: layout.size.height)
-            .padding(padding)
+        let cardWidth = layout.size.width + padding * 2
+        let cardHeight = layout.size.height + padding * 2
+        let cursorX = cursorIndex.flatMap { index in
+            layout.layout(forNoteAt: index).map { $0.center.x + padding }
         }
-        .frame(width: maxWidth, height: layout.size.height + padding * 2)
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(palette.ink.opacity(0.09), lineWidth: 1)
-        )
-        .shadow(color: palette.shadow, radius: 12, y: 4)
+
+        HorizontalSheetStrip(
+            cardWidth: cardWidth,
+            cardHeight: cardHeight,
+            cursorX: cursorX,
+            scrollTrigger: "\(drill.id)-\(cursorIndex ?? -1)"
+        ) {
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(palette.paper)
+
+                Canvas { context, _ in
+                    NotationRenderer.draw(
+                        &context,
+                        layout: layout,
+                        cursorIndex: cursorIndex,
+                        cursorColor: cursorColor,
+                        noteColors: noteColors,
+                        palette: palette
+                    )
+                }
+                .frame(width: layout.size.width, height: layout.size.height)
+                .padding(padding)
+            }
+            .frame(width: cardWidth, height: cardHeight)
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(palette.ink.opacity(0.09), lineWidth: 1)
+            )
+            .shadow(color: palette.shadow, radius: 12, y: 4)
+        }
+        .frame(width: maxWidth)
     }
 }
 

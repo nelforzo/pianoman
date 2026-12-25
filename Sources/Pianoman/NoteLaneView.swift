@@ -16,33 +16,47 @@ struct NoteLaneSheet: View {
 
     var body: some View {
         let palette = NotationPalette(colorScheme: colorScheme)
-        let pageWidth = max(maxWidth - padding * 2, 300)
+        let viewportPageWidth = max(maxWidth - padding * 2, 300)
+        let pageWidth = max(viewportPageWidth, NoteLaneLayout.preferredWidth(for: drill))
         let layout = NoteLaneLayout(drill: drill, pageWidth: pageWidth)
         let cursorColor = practiceCursorColor(state: cursorState, palette: palette, colorScheme: colorScheme)
-
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(palette.paper)
-
-            Canvas { context, _ in
-                NoteLaneRenderer.draw(
-                    &context,
-                    layout: layout,
-                    cursorIndex: cursorIndex,
-                    cursorColor: cursorColor,
-                    noteColors: noteColors,
-                    palette: palette
-                )
-            }
-            .frame(width: layout.size.width, height: layout.size.height)
-            .padding(padding)
+        let cardWidth = layout.size.width + padding * 2
+        let cardHeight = layout.size.height + padding * 2
+        let cursorX = cursorIndex.flatMap { index in
+            layout.bars.first(where: { $0.noteIndex == index }).map { $0.rect.midX + padding }
         }
-        .frame(width: maxWidth, height: layout.size.height + padding * 2)
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(palette.ink.opacity(0.09), lineWidth: 1)
-        )
-        .shadow(color: palette.shadow, radius: 12, y: 4)
+
+        HorizontalSheetStrip(
+            cardWidth: cardWidth,
+            cardHeight: cardHeight,
+            cursorX: cursorX,
+            scrollTrigger: "\(drill.id)-\(cursorIndex ?? -1)"
+        ) {
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(palette.paper)
+
+                Canvas { context, _ in
+                    NoteLaneRenderer.draw(
+                        &context,
+                        layout: layout,
+                        cursorIndex: cursorIndex,
+                        cursorColor: cursorColor,
+                        noteColors: noteColors,
+                        palette: palette
+                    )
+                }
+                .frame(width: layout.size.width, height: layout.size.height)
+                .padding(padding)
+            }
+            .frame(width: cardWidth, height: cardHeight)
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(palette.ink.opacity(0.09), lineWidth: 1)
+            )
+            .shadow(color: palette.shadow, radius: 12, y: 4)
+        }
+        .frame(width: maxWidth)
     }
 }
 

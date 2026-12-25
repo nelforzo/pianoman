@@ -38,6 +38,15 @@ enum TempoPhase: Equatable {
     var isActive: Bool { self == .countIn || self == .running }
 }
 
+struct ImportedPieceGroup: Identifiable {
+    let id: String          // pieceID
+    let title: String
+    let rightIndex: Int?
+    let leftIndex: Int?
+    var primaryIndex: Int { rightIndex ?? leftIndex ?? 0 }
+    var drillIndices: [Int] { [rightIndex, leftIndex].compactMap { $0 } }
+}
+
 struct TempoMessage: Equatable {
     let text: String
     let isError: Bool
@@ -283,6 +292,53 @@ final class SessionModel: ObservableObject {
     }
 
     var hasGrandStaff: Bool { grandStaffDrills != nil }
+
+    /// Imported pieces grouped as one sidebar entry per piece (right/left hand
+    /// drills are variants inside the piece, like a score with a hand filter).
+    var importedPieceGroups: [ImportedPieceGroup] {
+        var order: [String] = []
+        var data: [String: (title: String, right: Int?, left: Int?)] = [:]
+        for (index, drill) in drills.enumerated() {
+            guard let pieceID = drill.pieceID else { continue }
+            let baseTitle = drill.title.components(separatedBy: " — ").first ?? drill.title
+            var entry = data[pieceID] ?? (baseTitle, nil, nil)
+            if entry.title.isEmpty { entry.title = baseTitle }
+            switch drill.hand {
+            case .right:
+                entry.right = index
+            case .left:
+                entry.left = index
+            case nil:
+                if entry.right == nil { entry.right = index }
+            }
+            data[pieceID] = entry
+            if !order.contains(pieceID) { order.append(pieceID) }
+        }
+        return order.compactMap { id in
+            guard let entry = data[id] else { return nil }
+            return ImportedPieceGroup(id: id, title: entry.title, rightIndex: entry.right, leftIndex: entry.left)
+        }
+    }
+
+    /// Row index the sidebar should highlight: for an imported piece any hand
+    /// maps to the piece's single row.
+    var sidebarSelectionIndex: Int {
+        if let pieceID = drill.pieceID,
+           let group = importedPieceGroups.first(where: { $0.id == pieceID }) {
+            return group.primaryIndex
+        }
+        return drillIndex
+    }
+
+    func progressSummary(for group: ImportedPieceGroup) -> (completedHands: Int, totalHands: Int, bestTempo: Double?) {
+        let entries = group.drillIndices.compactMap { index -> DrillProgress? in
+            guard drills.indices.contains(index) else { return nil }
+            return progress[drills[index].id]
+        }
+        let completed = entries.filter { $0.stepCompleted }.count
+        let bestTempo = entries.compactMap { $0.tempoBestAccuracy }.max()
+        return (completed, group.drillIndices.count, bestTempo)
+    }
 
     var cursorState: PracticeCursorState {
         if completed { return .completed }
@@ -977,11 +1033,23 @@ struct ContentView: View {
 
     private var drillSelection: Binding<Int?> {
         Binding(
-            get: { model.drillIndex },
+            get: { model.sidebarSelectionIndex },
             set: { newValue in
                 if let newValue, newValue != model.drillIndex {
                     model.drillIndex = newValue
                 }
+            }
+        )
+    }
+
+    private var handSelectionBinding: Binding<DrillHand> {
+        Binding(
+            get: { model.drill.hand == .left ? .left : .right },
+            set: { newHand in
+                guard let target = model.pieceDrills.first(where: { $0.hand == newHand }),
+                      let index = model.drills.firstIndex(where: { $0.id == target.id }),
+                      index != model.drillIndex else { return }
+                model.drillIndex = index
             }
         )
     }
@@ -1006,13 +1074,21 @@ struct ContentView: View {
             .padding(.bottom, 10)
 
             List(selection: drillSelection) {
-                ForEach(Array(model.chapters.enumerated()), id: \.element.id) { _, chapter in
+                ForEach(Array(model.builtInChapters.enumerated()), id: \.element.id) { _, chapter in
                     Section {
                         ForEach(chapter.drills) { item in
                             sidebarRow(item)
                         }
                     } header: {
-                        Text(chapter.number > 0 ? "\(chapter.number) · \(chapter.title)" : chapter.title)
+                        Text("\(chapter.number) · \(chapter.title)")
+                    }
+                }
+
+                if !model.importedPieceGroups.isEmpty {
+                    Section("Imported music") {
+                        ForEach(model.importedPieceGroups) { group in
+                            importedPieceRow(group)
+                        }
                     }
                 }
             }
@@ -1082,11 +1158,56 @@ struct ContentView: View {
         .help(item.detail)
     }
 
+    private func importedPieceRow(_ group: ImportedPieceGroup) -> some View {
+        let summary = model.progressSummary(for: group)
+        let handNames = group.drillIndices.compactMap { index -> String? in
+            guard model.drills.indices.contains(index) else { return nil }
+            return model.drills[index].hand == .left ? "Left hand" : "Right hand"
+        }.joined(separator: " · ")
+
+        return HStack(spacing: 6) {
+            Text(group.title)
+                .font(.callout.weight(.medium))
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            if let accuracy = summary.bestTempo {
+                Text("\(Int((accuracy * 100).rounded()))%")
+                    .font(.caption2)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+
+            if summary.totalHands > 0, summary.completedHands == summary.totalHands {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .imageScale(.small)
+            } else if summary.completedHands > 0 {
+                Text("\(summary.completedHands)/\(summary.totalHands)")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .tag(group.primaryIndex)
+        .help(handNames.isEmpty ? group.title : "\(group.title) — \(handNames)")
+    }
+
     // MARK: - Detail
 
     private var detailTopBar: some View {
         HStack(spacing: 10) {
             Spacer()
+
+            if model.hasMultipleHands {
+                Picker("Hand", selection: handSelectionBinding) {
+                    Text("Right hand").tag(DrillHand.right)
+                    Text("Left hand").tag(DrillHand.left)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 190)
+            }
 
             Picker("View", selection: viewModeBinding) {
                 ForEach(viewOptions) { mode in
@@ -1116,11 +1237,11 @@ struct ContentView: View {
             detailTopBar
 
             GeometryReader { geometry in
-                let sheetWidth = min(max(geometry.size.width - 64, 360), 900)
+                let sheetWidth = max(geometry.size.width - 56, 360)
 
-                ScrollView {
-                    VStack(spacing: 16) {
-                        drillHeader(width: sheetWidth)
+                VStack(spacing: 14) {
+                    drillHeader(width: sheetWidth)
+
                         switch effectiveViewMode {
                         case .staff:
                             NotationSheet(
@@ -1159,27 +1280,30 @@ struct ContentView: View {
                                 )
                             }
                         }
-                        inputPanel(width: sheetWidth)
+                    inputPanel(width: sheetWidth)
 
-                        if model.practiceMode == .step {
-                            controls(width: sheetWidth)
-                        } else {
-                            tempoControls(width: sheetWidth)
-                        }
+                    if model.practiceMode == .step {
+                        controls(width: sheetWidth)
+                    } else {
+                        tempoControls(width: sheetWidth)
                     }
-                    .padding(.top, 6)
-                    .padding(.bottom, 28)
-                    .frame(maxWidth: .infinity)
                 }
+                .padding(.top, 6)
+                .padding(.bottom, 22)
+                .frame(maxWidth: .infinity, alignment: .top)
             }
         }
         .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private func drillHeader(width: CGFloat) -> some View {
-        HStack(alignment: .bottom, spacing: 12) {
+        let displayedTitle = model.hasMultipleHands
+            ? (drill.title.components(separatedBy: " — ").first ?? drill.title)
+            : drill.title
+
+        return HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(drill.title)
+                Text(displayedTitle)
                     .font(.title2.weight(.semibold))
                 Text(drill.detail)
                     .font(.callout)

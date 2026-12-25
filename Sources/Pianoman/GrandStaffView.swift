@@ -17,7 +17,11 @@ struct GrandStaffSheet: View {
 
     var body: some View {
         let palette = NotationPalette(colorScheme: colorScheme)
-        let pageWidth = max(maxWidth - padding * 2, 300)
+        let viewportPageWidth = max(maxWidth - padding * 2, 300)
+        let pageWidth = max(
+            viewportPageWidth,
+            GrandStaffLayout.singleLineWidth(rightDrill: rightDrill, leftDrill: leftDrill)
+        )
         let layout = GrandStaffLayout(
             rightDrill: rightDrill,
             leftDrill: leftDrill,
@@ -28,31 +32,45 @@ struct GrandStaffSheet: View {
             palette: palette,
             colorScheme: colorScheme
         )
-
-        ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(palette.paper)
-
-            Canvas { context, _ in
-                GrandStaffRenderer.draw(
-                    &context,
-                    layout: layout,
-                    activeHand: activeHand,
-                    cursorIndex: cursorIndex,
-                    cursorColor: cursorColor,
-                    noteColors: noteColors,
-                    palette: palette
-                )
-            }
-            .frame(width: layout.size.width, height: layout.size.height)
-            .padding(padding)
+        let cardWidth = layout.size.width + padding * 2
+        let cardHeight = layout.size.height + padding * 2
+        let cursorLayout = activeHand == .left ? layout.leftLayout : layout.rightLayout
+        let cursorX = cursorIndex.flatMap { index in
+            cursorLayout.layout(forNoteAt: index).map { $0.center.x + padding }
         }
-        .frame(width: maxWidth, height: layout.size.height + padding * 2)
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(palette.ink.opacity(0.09), lineWidth: 1)
-        )
-        .shadow(color: palette.shadow, radius: 12, y: 4)
+
+        HorizontalSheetStrip(
+            cardWidth: cardWidth,
+            cardHeight: cardHeight,
+            cursorX: cursorX,
+            scrollTrigger: "\(rightDrill.id)-\(activeHand?.rawValue ?? "")-\(cursorIndex ?? -1)"
+        ) {
+            ZStack(alignment: .topLeading) {
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(palette.paper)
+
+                Canvas { context, _ in
+                    GrandStaffRenderer.draw(
+                        &context,
+                        layout: layout,
+                        activeHand: activeHand,
+                        cursorIndex: cursorIndex,
+                        cursorColor: cursorColor,
+                        noteColors: noteColors,
+                        palette: palette
+                    )
+                }
+                .frame(width: layout.size.width, height: layout.size.height)
+                .padding(padding)
+            }
+            .frame(width: cardWidth, height: cardHeight)
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(palette.ink.opacity(0.09), lineWidth: 1)
+            )
+            .shadow(color: palette.shadow, radius: 12, y: 4)
+        }
+        .frame(width: maxWidth)
     }
 }
 

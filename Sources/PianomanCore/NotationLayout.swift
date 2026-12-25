@@ -97,6 +97,18 @@ public struct NotationLayout: Sendable {
         return noteLayouts[index]
     }
 
+    /// Width needed to lay every measure out on one continuous horizontal line.
+    public static func singleLineWidth(
+        for drill: Drill,
+        metrics: NotationMetrics = NotationMetrics()
+    ) -> CGFloat {
+        let measures = max(drill.measureCount, 1)
+        let beats = max(drill.timeSignature.beatsPerMeasure, 0.25)
+        return metrics.leadingMargin + metrics.trailingMargin
+            + metrics.clefWidth + metrics.timeSignatureWidth
+            + CGFloat(measures) * metrics.measureWidth(beats: beats) + 1
+    }
+
     /// Alteration implied by the key signature for a given letter.
     public static func keySignatureAlter(for letter: Letter, fifths: Int) -> Int {
         let sharpsOrder: [Letter] = [.f, .c, .g, .d, .a, .e, .b]
