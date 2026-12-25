@@ -241,6 +241,19 @@ enum NotationRenderer {
                 anchor: .center
             )
 
+            // Key signature
+            if drill.keySignatureFifths != 0 {
+                drawKeySignature(
+                    &context,
+                    fifths: drill.keySignatureFifths,
+                    clef: drill.clef,
+                    startX: system.keySignatureX,
+                    staffBottom: system.staffBottom,
+                    metrics: m,
+                    ink: ink
+                )
+            }
+
             // Time signature
             let timeFont = Font.system(size: m.lineSpacing * 2.1, weight: .bold, design: .serif)
             context.draw(
@@ -303,6 +316,44 @@ enum NotationRenderer {
                     )
                 }
             }
+    }
+
+    /// Draws key-signature sharps or flats in standard treble/bass positions.
+    private static func drawKeySignature(
+        _ context: inout GraphicsContext,
+        fifths: Int,
+        clef: Clef,
+        startX: CGFloat,
+        staffBottom: CGFloat,
+        metrics m: NotationMetrics,
+        ink: Color
+    ) {
+        let count = min(abs(fifths), 7)
+        guard count > 0 else { return }
+        let isSharp = fifths > 0
+        let glyph = isSharp ? "♯" : "♭"
+        let halfStep = m.lineSpacing / 2
+
+        // Staff-step offsets from the bottom line (0 = bottom line, 8 = top line).
+        let steps: [Int]
+        switch (clef, isSharp) {
+        case (.treble, true):  steps = [8, 5, 9, 6, 3, 7, 4]   // F♯ C♯ G♯ D♯ A♯ E♯ B♯
+        case (.treble, false): steps = [4, 7, 3, 6, 2, 5, 1]   // B♭ E♭ A♭ D♭ G♭ C♭ F♭
+        case (.bass, true):    steps = [6, 3, 7, 4, 1, 5, 2]   // F♯ C♯ G♯ D♯ A♯ E♯ B♯
+        case (.bass, false):   steps = [2, 5, 1, 4, 0, 3, -1]  // B♭ E♭ A♭ D♭ G♭ C♭ F♭
+        }
+
+        for index in 0..<count {
+            let x = startX + CGFloat(index) * 10 + 4
+            let y = staffBottom - CGFloat(steps[index]) * halfStep
+            context.draw(
+                Text(verbatim: glyph)
+                    .font(.system(size: m.lineSpacing * 1.65, weight: .medium))
+                    .foregroundStyle(ink),
+                at: CGPoint(x: x, y: y - 1),
+                anchor: .center
+            )
+        }
     }
 
     /// Draws rests as vector shapes (Apple Symbols has clef glyphs but not rest
@@ -447,7 +498,7 @@ enum NotationRenderer {
                 Text(verbatim: glyph)
                     .font(.system(size: m.lineSpacing * 1.75, weight: .medium))
                     .foregroundStyle(ink),
-                at: CGPoint(x: head.center.x - 16, y: head.center.y - 1),
+                at: CGPoint(x: center.x + head.accidentalXOffset, y: head.center.y - 1),
                 anchor: .center
             )
         }
@@ -483,21 +534,24 @@ enum NotationRenderer {
 
             if note.value.hasFlag {
                 let direction: CGFloat = noteLayout.stemDirection == .up ? 1 : -1
-                let tip = CGPoint(x: stemX, y: stemEnd)
-                var flag = Path()
-                flag.move(to: tip)
-                flag.addCurve(
-                    to: CGPoint(x: tip.x + 11, y: tip.y + 18 * direction),
-                    control1: CGPoint(x: tip.x + 11, y: tip.y + 4 * direction),
-                    control2: CGPoint(x: tip.x + 12, y: tip.y + 10 * direction)
-                )
-                flag.addCurve(
-                    to: CGPoint(x: tip.x, y: tip.y + 12 * direction),
-                    control1: CGPoint(x: tip.x + 7, y: tip.y + 12 * direction),
-                    control2: CGPoint(x: tip.x + 3, y: tip.y + 12 * direction)
-                )
-                flag.closeSubpath()
-                context.fill(flag, with: .color(ink))
+                let flagCount = note.value == .sixteenth ? 2 : 1
+                for flagIndex in 0..<flagCount {
+                    let tip = CGPoint(x: stemX, y: stemEnd + CGFloat(flagIndex) * 7 * direction)
+                    var flag = Path()
+                    flag.move(to: tip)
+                    flag.addCurve(
+                        to: CGPoint(x: tip.x + 11, y: tip.y + 18 * direction),
+                        control1: CGPoint(x: tip.x + 11, y: tip.y + 4 * direction),
+                        control2: CGPoint(x: tip.x + 12, y: tip.y + 10 * direction)
+                    )
+                    flag.addCurve(
+                        to: CGPoint(x: tip.x, y: tip.y + 12 * direction),
+                        control1: CGPoint(x: tip.x + 7, y: tip.y + 12 * direction),
+                        control2: CGPoint(x: tip.x + 3, y: tip.y + 12 * direction)
+                    )
+                    flag.closeSubpath()
+                    context.fill(flag, with: .color(ink))
+                }
             }
         }
 

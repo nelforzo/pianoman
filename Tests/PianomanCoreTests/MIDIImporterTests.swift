@@ -366,6 +366,36 @@ private func trackName(_ name: String) -> [UInt8] {
     #expect(first[0].id != second[0].id)
 }
 
+@Test func midiImportParsesKeySignatureDefaultBPMAndUpperLowerNames() throws {
+    // E♭ major: 3 flats (0xFD = -3 as Int8), major (0x00).
+    let keySigEbMajor: [UInt8] = [0xFF, 0x59, 0x02, 0xFD, 0x00]
+    let upperTrack: [MIDIEvent] = [
+        (0, tempo120),
+        (0, timeSig44),
+        (0, keySigEbMajor),
+        (0, trackName("upper")),
+        (0, mOn(63)), (4, mOff(63)), // E♭4
+        (0, mOn(70)), (4, mOff(70)), // B♭4
+    ]
+    let lowerTrack: [MIDIEvent] = [
+        (0, trackName("lower")),
+        (0, mOn(51)), (8, mOff(51)), // E♭3
+    ]
+    let drills = try MIDIImporter.importData(
+        smf(format: 1, ppq: 4, tracks: [upperTrack, lowerTrack]),
+        fileName: "eb-piece.mid"
+    )
+    #expect(drills.count == 2)
+    let right = drills[0]
+    let left = drills[1]
+    #expect(right.keySignatureFifths == -3)
+    #expect(left.keySignatureFifths == -3)
+    #expect(abs((right.defaultBPM ?? 0) - 120) < 1e-6)
+    #expect(right.notes[0].note.pitch == Pitch(.e, 4, alter: -1))
+    #expect(right.notes[1].note.pitch == Pitch(.b, 4, alter: -1))
+    #expect(left.notes[0].note.pitch == Pitch(.e, 3, alter: -1))
+}
+
 @Test func midiImportKeepsHandsAlignedWhenOneStartsLater() throws {
     // Right hand starts at beat 0; left hand enters exactly 0.5 beat later,
     // like the Chopin Nocturne pickup (ppq 4 → 1 tick = 0.25 beat).

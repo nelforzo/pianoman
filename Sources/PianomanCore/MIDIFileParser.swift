@@ -41,6 +41,8 @@ public struct MIDIFileInfo: Equatable, Sendable {
     public let tempoBPM: Double?
     /// First time signature meta event, if present.
     public let timeSignature: TimeSignature?
+    /// First key signature meta event (number of sharps > 0, flats < 0), if present.
+    public let keySignatureFifths: Int?
 
     public var notes: [MIDINote] { tracks.flatMap { $0 } }
 }
@@ -84,6 +86,7 @@ public enum MIDIFileParser {
         var trackNames = [String](repeating: "", count: trackCount)
         var tempoBPM: Double?
         var timeSignature: TimeSignature?
+        var keySignatureFifths: Int?
 
         while reader.remaining > 0 {
             guard let chunkType = try? reader.readASCII(4) else { break }
@@ -143,6 +146,13 @@ public enum MIDIFileParser {
                             let denominator = 1 << Int(metaData[1])
                             if numerator > 0 {
                                 timeSignature = TimeSignature(beats: numerator, beatUnit: denominator)
+                            }
+                        }
+                    case 0x59:
+                        if metaData.count >= 2, keySignatureFifths == nil {
+                            let signedFifths = Int(Int8(bitPattern: metaData[0]))
+                            if (-7...7).contains(signedFifths) {
+                                keySignatureFifths = signedFifths
                             }
                         }
                     case 0x03:
@@ -256,7 +266,8 @@ public enum MIDIFileParser {
             tracks: tracks,
             trackNames: Array(trackNames.prefix(tracks.count)),
             tempoBPM: tempoBPM,
-            timeSignature: timeSignature
+            timeSignature: timeSignature,
+            keySignatureFifths: keySignatureFifths
         )
     }
 

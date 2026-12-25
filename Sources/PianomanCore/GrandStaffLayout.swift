@@ -24,7 +24,8 @@ extension Drill {
             timeSignature: timeSignature,
             measures: copiedMeasures,
             pieceID: pieceID,
-            hand: hand
+            hand: hand,
+            defaultBPM: defaultBPM
         )
     }
 }
@@ -79,8 +80,16 @@ public struct GrandStaffLayout: Sendable {
     ) -> CGFloat {
         let measures = max(rightDrill.measureCount, leftDrill.measureCount, 1)
         let beats = max(rightDrill.timeSignature.beatsPerMeasure, leftDrill.timeSignature.beatsPerMeasure, 0.25)
+        let keySigWidth = max(
+            metrics.keySignatureWidth(fifths: rightDrill.keySignatureFifths),
+            metrics.keySignatureWidth(fifths: leftDrill.keySignatureFifths)
+        )
+        let timeSigWidth = max(
+            metrics.timeSignatureWidth(for: rightDrill.timeSignature),
+            metrics.timeSignatureWidth(for: leftDrill.timeSignature)
+        )
         return metrics.leadingMargin + metrics.trailingMargin
-            + metrics.clefWidth + metrics.timeSignatureWidth
+            + metrics.clefWidth + keySigWidth + timeSigWidth
             + CGFloat(measures) * metrics.measureWidth(beats: beats) + 1
     }
 
@@ -103,10 +112,10 @@ public struct GrandStaffLayout: Sendable {
         self.pageWidth = rightLayout.pageWidth
 
         let systemCount = min(rightLayout.systems.count, leftLayout.systems.count)
-        let firstRightStaffTop: CGFloat = 24
+        let firstRightStaffTop: CGFloat = max(24, rightLayout.metrics.systemTopPadding - 4)
         let gapBetweenStaves: CGFloat = 50
         let systemBreathingRoom: CGFloat = 32
-        let bottomMargin: CGFloat = 18
+        let bottomMargin: CGFloat = max(18, leftLayout.metrics.systemBottomPadding - 24)
         let grandSystemHeight = metrics.staffHeight + gapBetweenStaves + metrics.staffHeight + systemBreathingRoom
         self.braceX = 9
 

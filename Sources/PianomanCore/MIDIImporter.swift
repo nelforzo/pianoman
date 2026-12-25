@@ -52,6 +52,7 @@ public enum MIDIImporter {
         let baseTitle = displayTitle(from: baseName)
         let idPrefix = "import-midi-\(slug(baseName))"
         let timeSignature = file.timeSignature ?? .common
+        let keySignatureFifths = file.keySignatureFifths ?? 0
 
         struct Stream {
             let notes: [BeatNote]
@@ -101,9 +102,9 @@ public enum MIDIImporter {
                 var remaining: [Stream] = []
                 for stream in streams {
                     let name = stream.name.lowercased()
-                    if name.contains("left") || name.contains("bass") || name.contains("lh") {
+                    if name.contains("left") || name.contains("bass") || name.contains("lh") || name.contains("lower") {
                         leftNotes.append(contentsOf: stream.notes)
-                    } else if name.contains("right") || name.contains("treble") || name.contains("rh") {
+                    } else if name.contains("right") || name.contains("treble") || name.contains("rh") || name.contains("upper") {
                         rightNotes.append(contentsOf: stream.notes)
                     } else {
                         remaining.append(stream)
@@ -153,7 +154,9 @@ public enum MIDIImporter {
             baseTitle: baseTitle,
             idPrefix: idPrefix,
             detail: "MIDI import\(tempoText)",
+            keySignatureFifths: keySignatureFifths,
             timeSignature: timeSignature,
+            defaultBPM: file.tempoBPM,
             options: options
         ) {
             drills.append(drill)
@@ -169,7 +172,9 @@ public enum MIDIImporter {
             baseTitle: baseTitle,
             idPrefix: idPrefix,
             detail: "MIDI import\(tempoText)",
+            keySignatureFifths: keySignatureFifths,
             timeSignature: timeSignature,
+            defaultBPM: file.tempoBPM,
             options: options
         ) {
             drills.append(drill)
@@ -212,7 +217,9 @@ public enum MIDIImporter {
         baseTitle: String,
         idPrefix: String,
         detail: String,
+        keySignatureFifths: Int,
         timeSignature: TimeSignature,
+        defaultBPM: Double?,
         options: MIDIImportOptions
     ) -> Drill? {
         guard !input.isEmpty else { return nil }
@@ -292,8 +299,9 @@ public enum MIDIImporter {
                     continue
                 }
 
+                let preferSharps = keySignatureFifths >= 0
                 let scoreNote = ScoreNote(
-                    pitches: event.pitches.map { Pitch.fromMIDI($0) },
+                    pitches: event.pitches.map { Pitch.fromMIDI($0, preferSharps: preferSharps) },
                     value: chosen.value,
                     dots: chosen.dots
                 )
@@ -312,11 +320,12 @@ public enum MIDIImporter {
             title: "\(baseTitle) — \(handTitle)",
             detail: detail,
             clef: clef,
-            keySignatureFifths: 0,
+            keySignatureFifths: keySignatureFifths,
             timeSignature: timeSignature,
             measures: measures,
             pieceID: idPrefix,
-            hand: hand
+            hand: hand,
+            defaultBPM: defaultBPM
         )
     }
 

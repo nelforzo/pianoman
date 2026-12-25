@@ -572,7 +572,9 @@ final class SessionModel: ObservableObject {
             }
         }
 
-        // Trigger every note whose start time has arrived.
+        // Trigger every note whose start time has arrived. Always re-articulate
+        // if the same pitch is already sounding (e.g. repeated notes or overlap
+        // between hands) so no note is silently swallowed.
         while playbackNextIndex < plan.notes.count,
               elapsed >= plan.notes[playbackNextIndex].startTime {
             let note = plan.notes[playbackNextIndex]
@@ -580,10 +582,12 @@ final class SessionModel: ObservableObject {
 
             let key = "\(note.drillID)#\(note.noteIndex)#\(note.midiNote)"
             let alreadySounding = playbackActive.values.contains { $0.midiNote == note.midiNote }
-            if !alreadySounding {
-                sampler.noteOn(midiNote: note.midiNote, velocity: 88)
-                midi.sendNoteOn(midiNote: note.midiNote, velocity: 88)
+            if alreadySounding {
+                sampler.noteOff(midiNote: note.midiNote)
+                midi.sendNoteOff(midiNote: note.midiNote)
             }
+            sampler.noteOn(midiNote: note.midiNote, velocity: 88)
+            midi.sendNoteOn(midiNote: note.midiNote, velocity: 88)
             playbackActive[key] = ActivePlaybackNote(
                 midiNote: note.midiNote,
                 endTime: note.startTime + note.duration
@@ -915,6 +919,9 @@ final class SessionModel: ObservableObject {
         practice = StepPractice(drill: drill)
         syncFromPractice()
         feedback = .none
+        if let defaultBPM = drill.defaultBPM {
+            tempoBPM = min(max(defaultBPM.rounded(), 40), 160)
+        }
     }
 
     private func setTransientFeedback(_ newFeedback: SessionFeedback, clearAfter seconds: TimeInterval) {

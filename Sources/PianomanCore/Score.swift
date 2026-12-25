@@ -218,6 +218,8 @@ public struct Drill: Identifiable, Sendable {
     public let pieceID: String?
     /// Which hand this drill belongs to, for imported two-hand pieces.
     public let hand: DrillHand?
+    /// Suggested tempo in BPM (e.g. from a MIDI Set Tempo meta event).
+    public let defaultBPM: Double?
 
     public init(
         id: String,
@@ -228,7 +230,8 @@ public struct Drill: Identifiable, Sendable {
         timeSignature: TimeSignature = .common,
         measures: [[ScoreNote]],
         pieceID: String? = nil,
-        hand: DrillHand? = nil
+        hand: DrillHand? = nil,
+        defaultBPM: Double? = nil
     ) {
         self.id = id
         self.title = title
@@ -239,6 +242,7 @@ public struct Drill: Identifiable, Sendable {
         self.measureCount = measures.count
         self.pieceID = pieceID
         self.hand = hand
+        self.defaultBPM = defaultBPM
 
         var flattened: [DrillNote] = []
         var grouped: [[DrillNote]] = []

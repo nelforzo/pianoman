@@ -159,3 +159,32 @@ import Testing
     #expect(!second.heads[0].ledgerYs.isEmpty)
     #expect(!second.heads[1].ledgerYs.isEmpty)
 }
+
+@Test func layoutHandlesKeySignatureDynamicPaddingAndChordSeconds() {
+    let drill = Drill(
+        id: "ks-chords",
+        title: "KeySig & Chords",
+        clef: .treble,
+        keySignatureFifths: -3,
+        timeSignature: TimeSignature(beats: 12, beatUnit: 8),
+        measures: [[
+            // Adjacent second (C4 + D4) with accidentals, plus a very high note (E6).
+            ScoreNote(pitches: [Pitch(.c, 4, alter: 1), Pitch(.d, 4, alter: 1)], value: .quarter),
+            ScoreNote(Pitch(.e, 6), .quarter),
+        ]]
+    )
+    let layout = NotationLayout(drill: drill, pageWidth: 600)
+    let system = layout.systems[0]
+
+    // Key signature shifts time signature right.
+    #expect(system.timeSignatureX > system.keySignatureX + 30)
+    // Dynamic top padding prevents E6 from clipping above y = 0.
+    let e6 = layout.layout(forNoteAt: 1)!
+    #expect(e6.heads[0].center.y > 10)
+
+    // Adjacent second offsets the upper notehead and staggers accidentals.
+    let chord = layout.layout(forNoteAt: 0)!
+    #expect(chord.heads.count == 2)
+    #expect(chord.heads[1].center.x > chord.heads[0].center.x)
+    #expect(chord.heads[1].accidentalXOffset < chord.heads[0].accidentalXOffset)
+}
