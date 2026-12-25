@@ -33,7 +33,7 @@ import Testing
     let system = layout.systems[0]
     #expect(system.rightStaffTop == 24)
     #expect(system.rightStaffBottom - system.rightStaffTop == layout.rightLayout.metrics.staffHeight)
-    #expect(system.leftStaffTop - system.rightStaffBottom == 30)
+    #expect(system.leftStaffTop - system.rightStaffBottom == 50)
     #expect(system.leftStaffBottom - system.leftStaffTop == layout.leftLayout.metrics.staffHeight)
     #expect(layout.size.height == system.leftStaffBottom + 18)
 

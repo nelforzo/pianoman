@@ -91,7 +91,7 @@ public struct GrandStaffLayout: Sendable {
 
         let systemCount = min(rightLayout.systems.count, leftLayout.systems.count)
         let firstRightStaffTop: CGFloat = 24
-        let gapBetweenStaves: CGFloat = 30
+        let gapBetweenStaves: CGFloat = 50
         let systemBreathingRoom: CGFloat = 32
         let bottomMargin: CGFloat = 18
         let grandSystemHeight = metrics.staffHeight + gapBetweenStaves + metrics.staffHeight + systemBreathingRoom

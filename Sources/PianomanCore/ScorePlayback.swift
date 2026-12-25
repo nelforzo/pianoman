@@ -39,21 +39,22 @@ public struct ScorePlayback: Sendable {
         var maxEnd: TimeInterval = 0
 
         for drill in drills {
-            for drillNote in drill.notes {
-                guard let pitch = drillNote.note.pitch else { continue }
+            for drillNote in drill.notes where !drillNote.note.isRest {
                 let start = lead + drillNote.globalBeat * secondsPerBeat
                 // Keep a small gap between consecutive notes (important when the
                 // same pitch repeats) while preserving the written duration feel.
                 let sounding = max(0.05, drillNote.note.beats * secondsPerBeat * 0.92)
-                built.append(
-                    Note(
-                        drillID: drill.id,
-                        noteIndex: drillNote.index,
-                        midiNote: pitch.midi,
-                        startTime: start,
-                        duration: sounding
+                for pitch in drillNote.note.pitches {
+                    built.append(
+                        Note(
+                            drillID: drill.id,
+                            noteIndex: drillNote.index,
+                            midiNote: pitch.midi,
+                            startTime: start,
+                            duration: sounding
+                        )
                     )
-                )
+                }
                 maxEnd = max(maxEnd, start + sounding)
             }
         }
@@ -61,7 +62,8 @@ public struct ScorePlayback: Sendable {
         built.sort { a, b in
             if abs(a.startTime - b.startTime) > 1e-9 { return a.startTime < b.startTime }
             if a.drillID != b.drillID { return a.drillID < b.drillID }
-            return a.noteIndex < b.noteIndex
+            if a.noteIndex != b.noteIndex { return a.noteIndex < b.noteIndex }
+            return a.midiNote < b.midiNote
         }
 
         self.notes = built

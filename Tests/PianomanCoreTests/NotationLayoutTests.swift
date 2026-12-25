@@ -125,3 +125,37 @@ import Testing
     #expect(layout.layout(forNoteAt: 1)!.stemDirection == .up)
     #expect(layout.layout(forNoteAt: 3)!.ledgerYs.count == 2)
 }
+
+@Test func layoutBuildsChordHeads() {
+    let drill = Drill(
+        id: "chord-layout",
+        title: "Chord layout",
+        measures: [[
+            ScoreNote(pitches: [Pitch(.c, 4), Pitch(.e, 4), Pitch(.g, 4)], value: .whole),
+            ScoreNote(pitches: [Pitch(.c, 6), Pitch(.e, 6)], value: .whole),
+        ]]
+    )
+    let layout = NotationLayout(drill: drill, pageWidth: 600)
+    let system = layout.systems[0]
+
+    let first = layout.layout(forNoteAt: 0)!
+    #expect(first.heads.count == 3)
+    #expect(first.heads.map(\.pitch.midi) == [60, 64, 67])
+    // C4 has one ledger line; E4 and G4 are inside the staff.
+    #expect(first.heads[0].ledgerYs.count == 1)
+    #expect(first.heads[1].ledgerYs.isEmpty)
+    #expect(first.heads[2].ledgerYs.isEmpty)
+    #expect(first.center.y == first.heads[0].center.y)
+    #expect(first.center.y == system.staffBottom + 12)
+    // Higher pitch sits higher (smaller y).
+    #expect(first.heads[1].center.y < first.heads[0].center.y)
+    #expect(first.heads[2].center.y < first.heads[1].center.y)
+
+    let second = layout.layout(forNoteAt: 1)!
+    #expect(second.heads.count == 2)
+    #expect(second.heads[0].pitch.displayName == "C6")
+    #expect(second.heads[1].pitch.displayName == "E6")
+    // Above the staff: both heads need ledger lines.
+    #expect(!second.heads[0].ledgerYs.isEmpty)
+    #expect(!second.heads[1].ledgerYs.isEmpty)
+}

@@ -109,3 +109,37 @@ private func noteOff(_ midi: Int) -> NoteInputEvent {
     #expect(practice.cursorIndex == 9)
     #expect(practice.expectedMidiNote == 64)
 }
+
+@Test func stepPracticeAcceptsChordsInAnyOrder() {
+    let drill = Drill(
+        id: "chord-step",
+        title: "Chord step",
+        measures: [[
+            ScoreNote(pitches: [Pitch(.c, 4), Pitch(.e, 4), Pitch(.g, 4)], value: .half),
+            ScoreNote(Pitch(.c, 4), .half),
+        ]]
+    )
+    var practice = StepPractice(drill: drill)
+    #expect(practice.expectedMidiNotes == [60, 64, 67])
+    #expect(practice.remainingChordNotes == [60, 64, 67])
+
+    // Wrong pitch reports the first expected tone and keeps the chord intact.
+    #expect(practice.handle(noteOn(65)) == .wrong(playedMidiNote: 65, expectedMidiNote: 60))
+    #expect(practice.remainingChordNotes == [60, 64, 67])
+
+    // Notes can be played broken, in any order.
+    #expect(practice.handle(noteOn(67)) == .chordProgress(noteIndex: 0, remainingMidiNotes: [60, 64]))
+    #expect(practice.cursorIndex == 0)
+    #expect(practice.handle(noteOn(60)) == .chordProgress(noteIndex: 0, remainingMidiNotes: [64]))
+    #expect(practice.handle(noteOn(64)) == .correct(noteIndex: 0, finished: false))
+    #expect(practice.cursorIndex == 1)
+
+    // Playing an already-collected chord tone again is ignored.
+    #expect(practice.remainingChordNotes == [60])
+    #expect(practice.handle(noteOn(60)) == .correct(noteIndex: 1, finished: true))
+    #expect(practice.completed)
+
+    practice.restart()
+    #expect(practice.cursorIndex == 0)
+    #expect(practice.remainingChordNotes == [60, 64, 67])
+}

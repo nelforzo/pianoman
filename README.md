@@ -13,7 +13,8 @@ available MIDI/MusicXML sources**.
 > **Play** button that plays the whole drill (built-in or imported) at the Tempo-mode BPM with the
 > cursor following along. Imported two-hand pieces get a **Both hands** checkbox (off by default)
 > to play both hands together, and a **Grand** view that shows treble + bass as one grand staff
-> with brace and shared barlines. Sample scores: `Examples/ode-to-joy.musicxml`. The microphone
+> with brace and shared barlines. Chords are preserved end to end (import, layout/rendering,
+> playback, Step and Tempo judging). Sample scores: `Examples/ode-to-joy.musicxml`. The microphone
 > fallback is still to come.
 
 ## Quick start (no Xcode needed)
@@ -169,16 +170,16 @@ from this list. Imports just need to produce it.
   (`.mxl` is unzipped and the `META-INF/container.xml` rootfile is used).
   - Each part is split by `<staff>`: a two-staff piano part becomes “Right hand” (treble) and
     “Left hand” (bass) drills; a single-staff part becomes one drill.
-  - Only the first `<voice>` of each staff is kept; extra notes of a `<chord>` are ignored (the
-    first note is kept); grace notes are ignored; tied continuations become rest gaps so the note
-    is expected once, at the tie start.
+  - Only the first `<voice>` of each staff is kept; `<chord>` tones are merged into one chord
+    event (all pitches preserved); grace notes are ignored; tied continuations become rest gaps so
+    the note is expected once, at the tie start.
   - Gaps and under-filled measures are padded with rests; dotted note values are supported and
     rendered; accidentals are key-signature-aware (first per measure); unsupported durations
     (e.g. triplets) are approximated to the nearest standard value.
   - Not yet: key-signature symbols at the start of the staff (accidentals are printed per
-    measure instead), mid-score clef/key/time changes, chords, slurs, repeats expansion, C clefs,
-    and hands-together notation/judging (each staff is still a separate drill — though **Play**
-    can sound both hands together).
+    measure instead), mid-score clef/key/time changes, slurs, repeats expansion, C clefs, and
+    hands-together notation/judging (each staff is still a separate drill — though **Play** can
+    sound both hands together, and the **Grand** view shows them as one grand staff).
   - `ImportedMusicStore` copies valid files to `~/Library/Application Support/Pianoman/Imported`
     and re-parses them on launch; drill ids are `import-<filename>-<part>-s<staff>`.
 
@@ -203,15 +204,17 @@ from this list. Imports just need to produce it.
   sorted by mean pitch (lower → left, higher → right). A single stream (or a stream with no usable
   side info) splits by pitch at middle C (60). The sidebar “MIDI hands” picker overrides this with
   `.pitch(48/60/72)`; the choice is persisted and re-parses imported MIDI files.
-- **Quantization:** onsets and durations round to `MIDIImportOptions.grid` (default 0.25 beats =
-  sixteenth note); leading silence is trimmed; rests fill gaps and pad measures to the time
-  signature.
-- **Simplification:** each hand becomes a monophonic line — at a shared onset the right hand keeps
-  the highest note and the left hand the lowest; sustained overlaps are truncated at the next
-  onset. Notes get sharps-only spelling, durations snap to the nearest representable (dotted)
-  value that fits, and the drill is titled from the file name (`Midi Demo — Right hand` / `Left
-  hand`, ids `import-midi-<name>-right` / `-left`).
-- **Not yet:** format 2 / SMPTE timing, a UI for the quantization grid, chords, exact grand-staff
+- **Quantization & chords:** onsets and durations round to `MIDIImportOptions.grid` (default
+  0.25 beats = sixteenth note); leading silence is trimmed; rests fill gaps and pad measures to
+  the time signature. Simultaneous notes become **chord events** with all pitches preserved
+  (durations are clamped at the next onset; same-pitch notes inside one grid slot merge). Notes get
+  sharps-only spelling and durations snap to the nearest representable (dotted) value that fits.
+  Drills are titled from the file name (`Midi Demo — Right hand` / `Left hand`, ids
+  `import-midi-<name>-right` / `-left`).
+  - Checked against a real 1,242-note Chopin Nocturne MIDI: **1,236 notes preserved** (left hand
+    771/771; right hand 465/471, the remaining 6 being same-pitch notes colliding inside one
+    sixteenth grid slot).
+- **Not yet:** format 2 / SMPTE timing, a UI for the quantization grid, exact grand-staff
   engraving, pickup-measure alignment, or pairing a MIDI with a MusicXML of the same piece.
 
 ### Staff / Lane view
@@ -235,9 +238,9 @@ still the default.
 2. **MusicXML (implemented)** → native parser to internal model + native renderer for display and
    events (hands come from staves).
 3. **MIDI (implemented)** → parse events, quantize, **split hands** (tracks/channels or pitch,
-   adjustable in the sidebar) and build monophonic right/left-hand drills rendered on the staff or
-   in the note-lane view. Practice tempo is chosen in Tempo mode (the MIDI tempo is shown in the
-   detail line as `♩ = N`).
+   adjustable in the sidebar) and build right/left-hand drills (including chord events) rendered
+   on the staff, grand staff or in the note-lane view. Practice tempo is chosen in Tempo mode (the
+   MIDI tempo is shown in the detail line as `♩ = N`).
 4. **Fingering** is not in MIDI. Hand-authored for drills; for repertoire rely on MusicXML
    fingerings when present, otherwise leave it out and add heuristics later (they are unreliable).
    For a beginner, this is a real reason to prefer a MusicXML source for a piece when one exists.
@@ -328,7 +331,10 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
   cursor), the feedback line shows timing ("on time" / "+18 ms late" / "−12 ms early") and extra
   notes flash the key red, and the finish line reports hits/total, accuracy, avg timing and
   late/early tendency. Latency compensation = device output latency (`AVAudioIONode
-  presentationLatency`) + manual trim. Chords are not in the model yet (single pitch per event).
+  presentationLatency`) + manual trim. Chords are supported: `ScoreNote` carries a pitch list;
+  each chord tone is a target at the same time, and per-note status aggregates chord tones for the
+  green/red display. In Step mode a chord requires all its pitches (any order or together), and
+  playback sounds all chord tones and shows stacked noteheads.
 - **Hands separately / together**, slow tempo, loop a bar, show note names toggle, fingering hints,
   count-in.
 - Error classes tracked per note: wrong, missed, extra, late, early → weak-spot review and spaced

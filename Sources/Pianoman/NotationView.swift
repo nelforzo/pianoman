@@ -319,17 +319,21 @@ enum NotationRenderer {
         let ink = isCursor ? cursorColor : (noteColors[noteLayout.noteIndex] ?? palette.ink)
         let center = noteLayout.center
         let note = noteLayout.note.note
+        let heads = noteLayout.heads
 
-        // Cursor highlight band behind the note, extended when the note is
-        // above/below the staff (e.g. C4 on its ledger line).
+        // Cursor highlight band behind the note or chord.
         if isCursor {
             var bandTop = system.staffTop - 6
             var bandBottom = system.staffBottom + 6
             bandTop = min(bandTop, center.y - 15)
             bandBottom = max(bandBottom, center.y + 15)
-            for ledgerY in noteLayout.ledgerYs {
-                bandTop = min(bandTop, ledgerY - 8)
-                bandBottom = max(bandBottom, ledgerY + 8)
+            for head in heads {
+                bandTop = min(bandTop, head.center.y - 15)
+                bandBottom = max(bandBottom, head.center.y + 15)
+                for ledgerY in head.ledgerYs {
+                    bandTop = min(bandTop, ledgerY - 8)
+                    bandBottom = max(bandBottom, ledgerY + 8)
+                }
             }
             let bandRect = CGRect(
                 x: center.x - 17,
@@ -354,24 +358,24 @@ enum NotationRenderer {
             return
         }
 
-        // Ledger lines
-        if !noteLayout.ledgerYs.isEmpty {
-            var ledgerPath = Path()
-            for y in noteLayout.ledgerYs {
+        // Ledger lines for every head.
+        var ledgerPath = Path()
+        for head in heads {
+            for y in head.ledgerYs {
                 ledgerPath.move(to: CGPoint(x: center.x - 10, y: y))
                 ledgerPath.addLine(to: CGPoint(x: center.x + 10, y: y))
             }
-            context.stroke(ledgerPath, with: .color(palette.ink.opacity(0.82)), lineWidth: 1.1)
         }
+        context.stroke(ledgerPath, with: .color(palette.ink.opacity(0.82)), lineWidth: 1.1)
 
-        // Accidental
-        if noteLayout.requiresAccidental, let pitch = note.pitch {
-            let glyph = pitch.alter > 0 ? "♯" : (pitch.alter < 0 ? "♭" : "♮")
+        // Accidentals for every head that needs one.
+        for head in heads where head.requiresAccidental {
+            let glyph = head.pitch.alter > 0 ? "♯" : (head.pitch.alter < 0 ? "♭" : "♮")
             context.draw(
                 Text(verbatim: glyph)
                     .font(.system(size: m.lineSpacing * 1.75, weight: .medium))
                     .foregroundStyle(ink),
-                at: CGPoint(x: center.x - 16, y: center.y - 1),
+                at: CGPoint(x: head.center.x - 16, y: head.center.y - 1),
                 anchor: .center
             )
         }
@@ -379,8 +383,10 @@ enum NotationRenderer {
         let isWhole = note.value == .whole
         let rx: CGFloat = isWhole ? 7.6 : 6.5
         let ry: CGFloat = isWhole ? 4.9 : 4.7
+        let topY = heads.map(\.center.y).min() ?? center.y
+        let bottomY = heads.map(\.center.y).max() ?? center.y
 
-        // Stem and flag
+        // Stem (connects the outer heads of a chord) and flag.
         if note.value.hasStem {
             let stemLength = m.lineSpacing * 3.3
             let stemX: CGFloat
@@ -390,12 +396,12 @@ enum NotationRenderer {
             switch noteLayout.stemDirection {
             case .up:
                 stemX = center.x + rx * 0.92
-                stemStart = center.y - 0.5
-                stemEnd = center.y - stemLength
+                stemStart = bottomY + 0.5
+                stemEnd = topY - stemLength
             case .down:
                 stemX = center.x - rx * 0.92
-                stemStart = center.y + 0.5
-                stemEnd = center.y + stemLength
+                stemStart = topY - 0.5
+                stemEnd = bottomY + stemLength
             }
 
             var stem = Path()
@@ -423,28 +429,32 @@ enum NotationRenderer {
             }
         }
 
-        // Notehead (rotated ellipse)
-        var head = context
-        head.translateBy(x: center.x, y: center.y)
-        head.rotate(by: .degrees(isWhole ? -8 : -22))
-        let headRect = CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2)
-        let headPath = Path(ellipseIn: headRect)
-        if note.value.isFilled {
-            head.fill(headPath, with: .color(ink))
-        } else {
-            head.stroke(headPath, with: .color(ink), lineWidth: 1.9)
+        // Noteheads (rotated ellipses), one per pitch.
+        for headLayout in heads {
+            var head = context
+            head.translateBy(x: headLayout.center.x, y: headLayout.center.y)
+            head.rotate(by: .degrees(isWhole ? -8 : -22))
+            let headRect = CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2)
+            let headPath = Path(ellipseIn: headRect)
+            if note.value.isFilled {
+                head.fill(headPath, with: .color(ink))
+            } else {
+                head.stroke(headPath, with: .color(ink), lineWidth: 1.9)
+            }
         }
 
         // Augmentation dots: on a line the dot sits in the space above.
-        if note.dots > 0, let pitch = note.pitch {
-            let delta = pitch.diatonicIndex - bottomLineIndex
-            let dotY = (delta % 2 == 0) ? center.y - m.lineSpacing / 2 : center.y
-            drawDots(
-                &context,
-                count: note.dots,
-                origin: CGPoint(x: center.x + rx + 6, y: dotY),
-                ink: ink
-            )
+        if note.dots > 0 {
+            for head in heads {
+                let delta = head.pitch.diatonicIndex - bottomLineIndex
+                let dotY = (delta % 2 == 0) ? head.center.y - m.lineSpacing / 2 : head.center.y
+                drawDots(
+                    &context,
+                    count: note.dots,
+                    origin: CGPoint(x: head.center.x + rx + 6, y: dotY),
+                    ink: ink
+                )
+            }
         }
     }
 

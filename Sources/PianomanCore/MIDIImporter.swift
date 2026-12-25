@@ -224,37 +224,35 @@ public enum MIDIImporter {
             }
         }
 
-        // Sort by onset; at a shared onset prefer the higher note for the right
-        // hand and the lower note for the left hand.
-        let preferHigh = handKey == "right"
+        // Sort by onset and group simultaneous notes into chords so every
+        // pitch is preserved (no note is dropped for being part of a chord).
         quantized.sort { a, b in
             if abs(a.start - b.start) > 1e-9 { return a.start < b.start }
-            if a.pitch != b.pitch {
-                return preferHigh ? a.pitch > b.pitch : a.pitch < b.pitch
-            }
-            return a.end > b.end
+            return a.pitch < b.pitch
         }
 
-        // Monophonic reduction: one note per onset, truncated at the next onset.
-        var selected: [BeatNote] = []
-        var index = 0
-        while index < quantized.count {
-            let note = quantized[index]
-            var nextIndex = index + 1
-            while nextIndex < quantized.count,
-                  abs(quantized[nextIndex].start - note.start) < 1e-9 {
-                nextIndex += 1
-            }
-            let nextOnset = nextIndex < quantized.count ? quantized[nextIndex].start : nil
-            var end = note.end
-            if let nextOnset, nextOnset < end {
-                end = nextOnset
-            }
-            if end > note.start + 1e-9 {
-                selected.append(BeatNote(pitch: note.pitch, start: note.start, end: end))
-            }
-            index = nextIndex
+        struct ChordEvent {
+            let start: Double
+            var end: Double
+            var pitches: [Int]
         }
+
+        var groups: [ChordEvent] = []
+        for note in quantized {
+            if let last = groups.indices.last, abs(groups[last].start - note.start) < 1e-9 {
+                groups[last].pitches.append(note.pitch)
+                groups[last].end = max(groups[last].end, note.end)
+            } else {
+                groups.append(ChordEvent(start: note.start, end: note.end, pitches: [note.pitch]))
+            }
+        }
+        for index in groups.indices {
+            if index + 1 < groups.count {
+                groups[index].end = min(groups[index].end, groups[index + 1].start)
+            }
+            groups[index].pitches = Array(Set(groups[index].pitches)).sorted()
+        }
+        let selected = groups.filter { $0.end > $0.start + 1e-9 }
         guard !selected.isEmpty else { return nil }
 
         // Build measures.
@@ -273,8 +271,8 @@ public enum MIDIImporter {
             var notes: [ScoreNote] = []
             var current = 0.0 // beats relative to measure start
 
-            for (noteIndex, note) in inMeasure.enumerated() {
-                let relativeStart = note.start - measureStart
+            for (eventIndex, event) in inMeasure.enumerated() {
+                let relativeStart = event.start - measureStart
                 if relativeStart > current + 1e-6 {
                     appendRests(&notes, beats: relativeStart - current)
                     current = relativeStart
@@ -282,18 +280,18 @@ public enum MIDIImporter {
                     continue
                 }
 
-                let nextStart = noteIndex + 1 < inMeasure.count
-                    ? inMeasure[noteIndex + 1].start - measureStart
+                let nextStart = eventIndex + 1 < inMeasure.count
+                    ? inMeasure[eventIndex + 1].start - measureStart
                     : measureLength
-                let maxBeats = max(0, min(note.end - note.start, nextStart - relativeStart))
-                let desired = note.end - note.start
+                let maxBeats = max(0, min(event.end - event.start, nextStart - relativeStart))
+                let desired = event.end - event.start
                 guard let chosen = bestNoteValue(desired: desired, maxBeats: maxBeats) else {
                     continue
                 }
 
                 let scoreNote = ScoreNote(
-                    Pitch.fromMIDI(note.pitch),
-                    chosen.value,
+                    pitches: event.pitches.map { Pitch.fromMIDI($0) },
+                    value: chosen.value,
                     dots: chosen.dots
                 )
                 notes.append(scoreNote)

@@ -116,3 +116,25 @@ import Testing
     #expect(Set(playback.notes.map(\.midiNote)) == [48, 64])
     #expect(playback.notes.map(\.drillID) == ["lh", "rh"]) // ties ordered by drill id
 }
+
+@Test func playbackExpandsChords() {
+    let drill = Drill(
+        id: "chord",
+        title: "Chord",
+        measures: [[
+            ScoreNote(pitches: [Pitch(.c, 4), Pitch(.e, 4), Pitch(.g, 4)], value: .quarter),
+            ScoreNote(Pitch(.c, 4), .quarter),
+            ScoreNote.rest(.half),
+        ]]
+    )
+    let playback = ScorePlayback(drill: drill, bpm: 120, leadIn: 0.25)
+    #expect(playback.notes.count == 4)
+    let firstChord = playback.notes.filter { $0.noteIndex == 0 }
+    #expect(firstChord.map(\.midiNote) == [60, 64, 67])
+    #expect(firstChord.allSatisfy { abs($0.startTime - 0.25) < 1e-9 })
+    let next = playback.notes.first { $0.noteIndex == 1 }
+    #expect(next?.midiNote == 60)
+    #expect(abs((next?.startTime ?? 0) - 0.75) < 1e-9)
+    #expect(playback.noteIndex(at: 0.5) == 0)
+    #expect(playback.noteIndex(at: 0.8) == 1)
+}

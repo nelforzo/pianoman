@@ -225,7 +225,7 @@ private func trackName(_ name: String) -> [UInt8] {
     #expect(shifted[0].notes.map(\.beatInMeasure) == [0, 1, 2, 3])
 }
 
-@Test func midiImportQuantizesChordsAndFillsRests() throws {
+@Test func midiImportKeepsChordsAndQuantizesDurations() throws {
     // ppq 480, grid 0.25 beat. RH: chord at tick 0 lasting 200 ticks
     // (0.4167 beat → 0.5), then D4 at tick 480 lasting 480 (1 beat).
     // LH: C3 at 0 (2 beats), G2 at 960 (2 beats).
@@ -248,10 +248,10 @@ private func trackName(_ name: String) -> [UInt8] {
     #expect(drills.count == 2)
 
     let right = drills[0]
-    // Chord reduces to its highest note G4, quantized to an eighth; gap eighth
-    // rest; D4 quarter at beat 1; half rest fills the measure.
+    // The chord keeps all three pitches (sorted low→high), quantized to an
+    // eighth; gap eighth rest; D4 quarter at beat 1; half rest fills the measure.
     #expect(right.notes.map(\.note.isRest) == [false, true, false, true])
-    #expect(right.notes[0].note.pitch?.displayName == "G4")
+    #expect(right.notes[0].note.pitches.map(\.displayName) == ["C4", "E4", "G4"])
     #expect(right.notes[0].note.value == .eighth)
     #expect(right.notes[1].note.value == .eighth)
     #expect(right.notes[2].note.pitch?.displayName == "D4")

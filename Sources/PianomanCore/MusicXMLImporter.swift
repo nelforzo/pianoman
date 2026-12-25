@@ -67,7 +67,7 @@ public enum MusicXMLImporter {
         let onset: Double
         let value: NoteValue
         let dots: Int
-        let pitch: Pitch?
+        let pitches: [Pitch]
         let order: Int
     }
 
@@ -182,7 +182,7 @@ public enum MusicXMLImporter {
                     let isChord = child(element, "chord") != nil
                     let isGrace = child(element, "grace") != nil
                     let isRest = child(element, "rest") != nil
-                    if isChord || isGrace { continue }
+                    if isGrace { continue }
 
                     let typeName = child(element, "type")?.trimmedText?.lowercased()
                     var dots = min(children(element, "dot").count, 2)
@@ -214,8 +214,6 @@ public enum MusicXMLImporter {
                         primaryVoice[staff] = voice
                     }
                     let isPrimaryVoice = primaryVoice[staff] == voice
-                    let onset = cursor / max(divisions, 1)
-                    cursor += beats * divisions
 
                     var pitch: Pitch?
                     if !isRest, let pitchElement = child(element, "pitch") {
@@ -234,6 +232,24 @@ public enum MusicXMLImporter {
                         pitch = Pitch(letter, octave, alter: alter)
                     }
 
+                    // Chord notes share the onset of the preceding note.
+                    if isChord {
+                        guard isPrimaryVoice, let pitch else { continue }
+                        if var list = rawByStaff[staff], let last = list.last {
+                            list[list.count - 1] = RawNote(
+                                onset: last.onset,
+                                value: last.value,
+                                dots: last.dots,
+                                pitches: last.pitches + [pitch],
+                                order: last.order
+                            )
+                            rawByStaff[staff] = list
+                        }
+                        continue
+                    }
+
+                    let onset = cursor / max(divisions, 1)
+                    cursor += beats * divisions
                     guard isPrimaryVoice else { continue }
                     if !isRest && pitch == nil { continue }
 
@@ -246,7 +262,13 @@ public enum MusicXMLImporter {
                     if tieTypes.contains("stop") { continue }
 
                     rawByStaff[staff, default: []].append(
-                        RawNote(onset: onset, value: value, dots: dots, pitch: pitch, order: order)
+                        RawNote(
+                            onset: onset,
+                            value: value,
+                            dots: dots,
+                            pitches: pitch.map { [$0] } ?? [],
+                            order: order
+                        )
                     )
                     order += 1
 
@@ -345,7 +367,7 @@ public enum MusicXMLImporter {
             } else if raw.onset < current - 1e-6 {
                 continue // overlapping note (e.g. a second voice) — ignore
             }
-            let note = ScoreNote(pitch: raw.pitch, value: raw.value, dots: raw.dots)
+            let note = ScoreNote(pitches: raw.pitches, value: raw.value, dots: raw.dots)
             notes.append(note)
             current = raw.onset + note.beats
         }

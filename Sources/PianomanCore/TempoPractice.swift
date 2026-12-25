@@ -101,18 +101,19 @@ public struct TempoPractice: Sendable {
 
         var builtTargets: [TempoTarget] = []
         var maxEndBeat = 0.0
-        for note in drill.notes {
-            guard let pitch = note.note.pitch else { continue }
+        for note in drill.notes where !note.note.isRest {
             let targetTime = musicStart + note.globalBeat * secondsPerBeat + latencyOffset
             let duration = note.note.beats * secondsPerBeat
-            builtTargets.append(
-                TempoTarget(
-                    noteIndex: note.index,
-                    midiNote: pitch.midi,
-                    targetTime: targetTime,
-                    duration: duration
+            for pitch in note.note.pitches {
+                builtTargets.append(
+                    TempoTarget(
+                        noteIndex: note.index,
+                        midiNote: pitch.midi,
+                        targetTime: targetTime,
+                        duration: duration
+                    )
                 )
-            )
+            }
             maxEndBeat = max(maxEndBeat, note.globalBeat + note.note.beats)
         }
 
@@ -153,10 +154,42 @@ public struct TempoPractice: Sendable {
         return statuses[index]
     }
 
+    /// Aggregated status per drill-note index: chord tones are combined into
+    /// one status (pending while any tone is pending, missed if any is missed,
+    /// otherwise hit with the mean timing error).
     public var statusByNoteIndex: [Int: TempoNoteStatus] {
-        var result: [Int: TempoNoteStatus] = [:]
+        struct Aggregate {
+            var errors: [TimeInterval] = []
+            var missed = false
+            var pending = false
+        }
+
+        var groups: [Int: Aggregate] = [:]
         for (index, target) in targets.enumerated() where statuses.indices.contains(index) {
-            result[target.noteIndex] = statuses[index]
+            var aggregate = groups[target.noteIndex] ?? Aggregate()
+            switch statuses[index] {
+            case .pending:
+                aggregate.pending = true
+            case .missed:
+                aggregate.missed = true
+            case .hit(let error):
+                aggregate.errors.append(error)
+            }
+            groups[target.noteIndex] = aggregate
+        }
+
+        var result: [Int: TempoNoteStatus] = [:]
+        for (noteIndex, aggregate) in groups {
+            if aggregate.pending {
+                result[noteIndex] = .pending
+            } else if aggregate.missed {
+                result[noteIndex] = .missed
+            } else {
+                let mean = aggregate.errors.isEmpty
+                    ? 0
+                    : aggregate.errors.reduce(0, +) / Double(aggregate.errors.count)
+                result[noteIndex] = .hit(error: mean)
+            }
         }
         return result
     }

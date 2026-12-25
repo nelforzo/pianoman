@@ -100,27 +100,43 @@ public struct TimeSignature: Hashable, Sendable, Codable {
 }
 
 public struct ScoreNote: Hashable, Sendable, Codable {
-    /// `nil` means a rest.
-    public let pitch: Pitch?
+    /// One pitch for a single note, several for a chord, empty for a rest.
+    public let pitches: [Pitch]
     public let value: NoteValue
     /// Number of augmentation dots (0 = none, 1 = ×1.5, 2 = ×1.75).
     public let dots: Int
 
-    public init(pitch: Pitch?, value: NoteValue, dots: Int = 0) {
-        self.pitch = pitch
+    /// First (lowest) pitch, for single-note callers; `nil` for a rest.
+    public var pitch: Pitch? { pitches.first }
+
+    /// MIDI numbers for every pitch in the event.
+    public var midiNotes: [Int] { pitches.map(\.midi) }
+
+    public init(pitches: [Pitch], value: NoteValue, dots: Int = 0) {
+        let uniqueSorted = Dictionary(
+            pitches.map { ($0.midi, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        .values
+        .sorted { $0.midi < $1.midi }
+        self.pitches = uniqueSorted
         self.value = value
         self.dots = dots
     }
 
+    public init(pitch: Pitch?, value: NoteValue, dots: Int = 0) {
+        self.init(pitches: pitch.map { [$0] } ?? [], value: value, dots: dots)
+    }
+
     public init(_ pitch: Pitch, _ value: NoteValue, dots: Int = 0) {
-        self.init(pitch: pitch, value: value, dots: dots)
+        self.init(pitches: [pitch], value: value, dots: dots)
     }
 
     public static func rest(_ value: NoteValue, dots: Int = 0) -> ScoreNote {
-        ScoreNote(pitch: nil, value: value, dots: dots)
+        ScoreNote(pitches: [], value: value, dots: dots)
     }
 
-    public var isRest: Bool { pitch == nil }
+    public var isRest: Bool { pitches.isEmpty }
 
     /// Sounding duration in quarter-note beats, including augmentation dots.
     public var beats: Double {

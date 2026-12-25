@@ -47,6 +47,7 @@ struct TempoMessage: Equatable {
 enum SessionFeedback: Equatable {
     case none
     case correct(noteName: String)
+    case partial(remaining: String)
     case wrong(playedMidi: Int, playedName: String, expectedMidi: Int, expectedName: String)
     case completed
 }
@@ -316,6 +317,10 @@ final class SessionModel: ObservableObject {
         return drill.notes[index].note.pitch?.displayName
     }
 
+    private func noteLabel(_ note: ScoreNote) -> String {
+        note.pitches.map(\.displayName).joined(separator: " + ")
+    }
+
     var inputStatusText: String {
         if midiSources.isEmpty {
             return midiAvailable ? "Keyboard simulator" : "Keyboard simulator (MIDI unavailable)"
@@ -478,7 +483,7 @@ final class SessionModel: ObservableObject {
             let note = plan.notes[playbackNextIndex]
             playbackNextIndex += 1
 
-            let key = "\(note.drillID)#\(note.noteIndex)"
+            let key = "\(note.drillID)#\(note.noteIndex)#\(note.midiNote)"
             let alreadySounding = playbackActive.values.contains { $0.midiNote == note.midiNote }
             if !alreadySounding {
                 sampler.noteOn(midiNote: note.midiNote, velocity: 88)
@@ -542,12 +547,18 @@ final class SessionModel: ObservableObject {
     }
 
     func playHint() {
-        guard practiceMode == .step, !isPlaying, let midiNote = practice.expectedMidiNote else { return }
-        sampler.playNote(midiNote: midiNote, velocity: 90, duration: 0.7)
-        midi.sendNoteOn(midiNote: midiNote, velocity: 90)
+        guard practiceMode == .step, !isPlaying else { return }
+        let midiNotes = practice.expectedMidiNotes
+        guard !midiNotes.isEmpty else { return }
+        for midiNote in midiNotes {
+            sampler.playNote(midiNote: midiNote, velocity: 90, duration: 0.7)
+            midi.sendNoteOn(midiNote: midiNote, velocity: 90)
+        }
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(0.7))
-            self?.midi.sendNoteOff(midiNote: midiNote)
+            for midiNote in midiNotes {
+                self?.midi.sendNoteOff(midiNote: midiNote)
+            }
         }
     }
 
@@ -737,10 +748,13 @@ final class SessionModel: ObservableObject {
                 recordStepCompletion(for: drill.id)
             } else {
                 let name = drill.notes.indices.contains(noteIndex)
-                    ? (drill.notes[noteIndex].note.pitch?.displayName ?? event.pitch.displayName)
+                    ? noteLabel(drill.notes[noteIndex].note)
                     : event.pitch.displayName
                 setTransientFeedback(.correct(noteName: name), clearAfter: 0.65)
             }
+        case .chordProgress(_, let remaining):
+            let names = remaining.map { Pitch.fromMIDI($0).displayName }.joined(separator: " + ")
+            setTransientFeedback(.partial(remaining: names), clearAfter: 1.6)
         case .wrong(let played, let expected):
             setTransientFeedback(
                 .wrong(
@@ -860,11 +874,15 @@ struct ContentView: View {
         )
     }
 
+    private func noteLabel(_ note: ScoreNote) -> String {
+        note.pitches.map(\.displayName).joined(separator: " + ")
+    }
+
     private var playbackStatusText: String {
         if let index = model.playbackCursorIndex,
            drill.notes.indices.contains(index),
-           let name = drill.notes[index].note.pitch?.displayName {
-            return "▶ Playing \(name) · \(Int(model.tempoBPM)) BPM"
+           !drill.notes[index].note.isRest {
+            return "▶ Playing \(noteLabel(drill.notes[index].note)) · \(Int(model.tempoBPM)) BPM"
         }
         return "▶ Playing…"
     }
@@ -1297,9 +1315,9 @@ struct ContentView: View {
             Spacer()
 
             VStack(spacing: 2) {
-                if let note, let pitch = note.note.pitch {
+                if let note, !note.note.isRest {
                     HStack(spacing: 8) {
-                        Text(pitch.displayName)
+                        Text(noteLabel(note.note))
                             .font(.system(size: 20, weight: .bold, design: .rounded))
                             .monospaced()
                         Text("\(note.note.value.displayName) · \(position) of \(count)")
@@ -1329,8 +1347,8 @@ struct ContentView: View {
         } else {
             switch model.feedback {
             case .none:
-                if let midi = model.expectedMidiNote {
-                    Text("Play \(Pitch.fromMIDI(midi).displayName) to continue")
+                if let note = model.currentNote, !note.note.isRest {
+                    Text("Play \(noteLabel(note.note)) to continue")
                         .font(.callout.weight(.medium))
                         .foregroundStyle(.secondary)
                 } else {
@@ -1341,6 +1359,10 @@ struct ContentView: View {
                 Text("✓ \(noteName) — correct")
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.green)
+            case .partial(let remaining):
+                Text("Keep going — still need \(remaining)")
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(.orange)
             case .wrong(_, let playedName, _, let expectedName):
                 Text("✗ Heard \(playedName) — play \(expectedName)")
                     .font(.callout.weight(.semibold))

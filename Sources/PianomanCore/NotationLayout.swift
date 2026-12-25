@@ -42,15 +42,25 @@ public enum StemDirection: Sendable {
 /// Computed geometry for one rendered drill. Pure math: no SwiftUI/AppKit, so it
 /// can be unit-tested.
 public struct NotationLayout: Sendable {
+    public struct NoteHead: Sendable {
+        public let pitch: Pitch
+        public let center: CGPoint
+        public let ledgerYs: [CGFloat]
+        public let requiresAccidental: Bool
+    }
+
     public struct NoteLayout: Sendable {
         public let noteIndex: Int
         public let note: DrillNote
-        /// Centre of the notehead (or rest glyph).
+        /// Centre of the primary notehead (or the rest glyph).
         public let center: CGPoint
         public let stemDirection: StemDirection
-        /// Y positions of ledger lines that must be drawn with this note.
-        public let ledgerYs: [CGFloat]
-        public let requiresAccidental: Bool
+        /// One head per pitch (empty for rests).
+        public let heads: [NoteHead]
+
+        /// First head's ledger lines / accidental (single-note convenience).
+        public var ledgerYs: [CGFloat] { heads.first?.ledgerYs ?? [] }
+        public var requiresAccidental: Bool { heads.first?.requiresAccidental ?? false }
     }
 
     public struct MeasureLayout: Sendable {
@@ -148,14 +158,13 @@ public struct NotationLayout: Sendable {
                     let centerBeat = drillNote.beatInMeasure + beats / 2
                     let centerX = contentStartX + CGFloat(centerBeat) * metrics.beatWidth
 
-                    let centerY: CGFloat
-                    let ledgerYs: [CGFloat]
-                    let stemDirection: StemDirection
-                    let requiresAccidental: Bool
+                    var heads: [NoteHead] = []
+                    var deltas: [Int] = []
 
-                    if let pitch = drillNote.note.pitch {
+                    for pitch in drillNote.note.pitches {
                         let delta = pitch.diatonicIndex - bottomLineIndex
-                        centerY = staffBottom - CGFloat(delta) * halfStep
+                        deltas.append(delta)
+                        let centerY = staffBottom - CGFloat(delta) * halfStep
 
                         var steps: [Int] = []
                         if delta < 0 {
@@ -163,27 +172,45 @@ public struct NotationLayout: Sendable {
                         } else if delta > 8 {
                             steps = Array(stride(from: 10, through: delta, by: 2))
                         }
-                        ledgerYs = steps.map { staffBottom - CGFloat($0) * halfStep }
-                        // Notes on or below the middle line get stems up.
-                        stemDirection = delta < 4 ? .up : .down
+                        let ledgerYs = steps.map { staffBottom - CGFloat($0) * halfStep }
 
-                        // Accidental is needed when the pitch differs from the key
-                        // signature, and not already shown for this pitch in the measure.
+                        // Accidental needed when the pitch differs from the key and
+                        // is not already shown for this pitch in the measure.
                         let keyAlter = Self.keySignatureAlter(
                             for: pitch.letter,
                             fifths: drill.keySignatureFifths
                         )
                         let accidentalKey = "\(pitch.letter.name)\(pitch.octave)-\(pitch.alter)"
                         let differsFromKey = pitch.alter != keyAlter
-                        requiresAccidental = differsFromKey && !seenAccidentals.contains(accidentalKey)
+                        let requiresAccidental = differsFromKey && !seenAccidentals.contains(accidentalKey)
                         if requiresAccidental {
                             seenAccidentals.insert(accidentalKey)
                         }
-                    } else {
+
+                        heads.append(
+                            NoteHead(
+                                pitch: pitch,
+                                center: CGPoint(x: centerX, y: centerY),
+                                ledgerYs: ledgerYs,
+                                requiresAccidental: requiresAccidental
+                            )
+                        )
+                    }
+
+                    let centerY: CGFloat
+                    let stemDirection: StemDirection
+                    if heads.isEmpty {
+                        // Rest: middle line.
                         centerY = staffBottom - 2 * metrics.lineSpacing
-                        ledgerYs = []
                         stemDirection = .up
-                        requiresAccidental = false
+                    } else {
+                        centerY = heads[0].center.y
+                        // Stem direction follows the middle of the chord;
+                        // notes on/below the middle line get stems up.
+                        let highestDelta = deltas.max() ?? 0
+                        let lowestDelta = deltas.min() ?? 0
+                        let midDelta = Double(highestDelta + lowestDelta) / 2
+                        stemDirection = midDelta < 4 ? .up : .down
                     }
 
                     let noteLayout = NoteLayout(
@@ -191,8 +218,7 @@ public struct NotationLayout: Sendable {
                         note: drillNote,
                         center: CGPoint(x: centerX, y: centerY),
                         stemDirection: stemDirection,
-                        ledgerYs: ledgerYs,
-                        requiresAccidental: requiresAccidental
+                        heads: heads
                     )
                     builtNotes.append(noteLayout)
                     noteLayoutByIndex[drillNote.index] = noteLayout

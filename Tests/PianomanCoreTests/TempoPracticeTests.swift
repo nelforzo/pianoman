@@ -201,3 +201,47 @@ private func isHitStatus(_ status: TempoNoteStatus, error: TimeInterval) -> Bool
     #expect(abs((summary.meanError ?? 0) - 0.05) < 1e-9)
     #expect(!summary.isPerfect)
 }
+
+@Test func tempoPracticeExpandsChordsIntoTargets() {
+    let drill = Drill(
+        id: "chord-tempo",
+        title: "Chord tempo",
+        measures: [[
+            ScoreNote(pitches: [Pitch(.c, 4), Pitch(.e, 4), Pitch(.g, 4)], value: .quarter),
+            ScoreNote(pitches: [Pitch(.c, 4), Pitch(.e, 4), Pitch(.g, 4)], value: .quarter),
+        ]]
+    )
+    var practice = TempoPractice(drill: drill, bpm: 120, startTime: 0, tolerance: 0.2)
+    #expect(practice.targets.count == 6)
+    // First chord: three targets at the same time (music starts after 4 count-in beats = 2.0 s).
+    let firstChord = practice.targets.prefix(3)
+    #expect(abs(firstChord[0].targetTime - 2.0) < 1e-9)
+    #expect(abs(firstChord[1].targetTime - 2.0) < 1e-9)
+    #expect(abs(firstChord[2].targetTime - 2.0) < 1e-9)
+    #expect(firstChord.map(\.midiNote) == [60, 64, 67])
+
+    // Hit only two tones: the chord stays pending in the aggregated status.
+    #expect(isHit(practice.handle(noteOn(60), at: 2.0), index: 0, error: 0))
+    #expect(isHit(practice.handle(noteOn(64), at: 2.05), index: 1, error: 0.05))
+    if case .pending = practice.statusByNoteIndex[0]! {
+        // expected
+    } else {
+        Issue.record("chord should still be pending")
+    }
+
+    // Third tone completes the chord.
+    _ = practice.handle(noteOn(67), at: 2.1)
+    if case .hit(let error) = practice.statusByNoteIndex[0]! {
+        #expect(abs(error - 0.05) < 1e-6) // average of 0, 0.05, 0.1
+    } else {
+        Issue.record("chord should be hit after all tones")
+    }
+
+    // Forgetting one tone of the second chord → missed chord.
+    _ = practice.handle(noteOn(60), at: 2.5)
+    _ = practice.handle(noteOn(67), at: 2.5)
+    _ = practice.update(now: 5.0)
+    #expect(practice.statusByNoteIndex[1] == .missed)
+    #expect(practice.summary.hits == 5)
+    #expect(practice.summary.missed == 1)
+}

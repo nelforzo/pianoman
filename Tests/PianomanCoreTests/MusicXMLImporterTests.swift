@@ -145,7 +145,7 @@ private let simpleTuneXML = """
     #expect(StepPractice(drill: left).expectedMidiNote == 48)  // C3
 }
 
-@Test func importSkipsChordsSecondVoicesAndTies() throws {
+@Test func importKeepsChordsSkipsSecondVoicesAndTies() throws {
     let xml = """
     <score-partwise version="3.1">
       <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
@@ -186,8 +186,9 @@ private let simpleTuneXML = """
     let names = drill.notes.compactMap { $0.note.pitch?.displayName }
     #expect(names == ["C4", "D4", "C4", "D4", "E4", "C4", "D4", "E4", "F4"])
 
-    // Measure 1: C4 q, D4 q, half rest (chord E4 skipped).
+    // Measure 1: chord C4+E4 q, D4 q, half rest (chord tones are preserved).
     #expect(drill.notesByMeasure[0].map(\.note.value) == [.quarter, .quarter, .half])
+    #expect(drill.notesByMeasure[0][0].note.pitches.map(\.displayName) == ["C4", "E4"])
     #expect(drill.notesByMeasure[0][2].note.isRest)
 
     // Measure 2: tied C4 continuation becomes a gap rest.
