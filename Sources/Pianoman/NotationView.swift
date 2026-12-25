@@ -109,16 +109,44 @@ enum NotationRenderer {
         layout: NotationLayout,
         cursorIndex: Int?,
         cursorColor: Color,
+        noteColors: [Int: Color] = [:],
+        palette: NotationPalette,
+        systemYOffsets: [CGFloat]? = nil,
+        drawMeasureNumbers: Bool = true
+    ) {
+        for system in layout.systems {
+            var sysContext = context
+            if let systemYOffsets, systemYOffsets.indices.contains(system.index) {
+                sysContext.translateBy(x: 0, y: systemYOffsets[system.index])
+            }
+            drawSystem(
+                &sysContext,
+                system: system,
+                layout: layout,
+                cursorIndex: cursorIndex,
+                cursorColor: cursorColor,
+                noteColors: noteColors,
+                palette: palette,
+                drawMeasureNumbers: drawMeasureNumbers
+            )
+        }
+    }
+
+    private static func drawSystem(
+        _ context: inout GraphicsContext,
+        system: NotationLayout.SystemLayout,
+        layout: NotationLayout,
+        cursorIndex: Int?,
+        cursorColor: Color,
         noteColors: [Int: Color],
-        palette: NotationPalette
+        palette: NotationPalette,
+        drawMeasureNumbers: Bool
     ) {
         let m = layout.metrics
         let ink = palette.ink
         let drill = layout.drill
         let bottomLineIndex = drill.clef.bottomLineDiatonicIndex
-
-        for system in layout.systems {
-            let isLastSystem = system.index == layout.systems.count - 1
+        let isLastSystem = system.index == layout.systems.count - 1
             let staffRight = system.measures.last.map {
                 $0.x + $0.width + (isLastSystem ? 8 : 0)
             } ?? (system.clefX + 40)
@@ -159,7 +187,7 @@ enum NotationRenderer {
             )
 
             // Measure number above the start of each system
-            if let firstMeasure = system.measures.first {
+            if drawMeasureNumbers, let firstMeasure = system.measures.first {
                 context.draw(
                     Text(verbatim: "\(firstMeasure.measureIndex + 1)")
                         .font(.system(size: 10, weight: .medium))
@@ -203,7 +231,6 @@ enum NotationRenderer {
                     )
                 }
             }
-        }
     }
 
     /// Draws rests as vector shapes (Apple Symbols has clef glyphs but not rest

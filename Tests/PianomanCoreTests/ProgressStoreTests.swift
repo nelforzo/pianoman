@@ -20,6 +20,8 @@ import Testing
     for drill in DrillLibrary.all {
         #expect(!drill.playableNoteIndices.isEmpty)
         #expect(drill.measureCount > 0)
+        #expect(drill.pieceID == nil)
+        #expect(drill.hand == nil)
     }
 }
 

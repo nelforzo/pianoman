@@ -140,6 +140,7 @@ public enum MIDIImporter {
             notes: rightNotes,
             handTitle: "Right hand",
             handKey: "right",
+            hand: .right,
             clef: .treble,
             baseTitle: baseTitle,
             idPrefix: idPrefix,
@@ -154,6 +155,7 @@ public enum MIDIImporter {
             notes: leftNotes,
             handTitle: "Left hand",
             handKey: "left",
+            hand: .left,
             clef: .bass,
             baseTitle: baseTitle,
             idPrefix: idPrefix,
@@ -195,6 +197,7 @@ public enum MIDIImporter {
         notes input: [BeatNote],
         handTitle: String,
         handKey: String,
+        hand: DrillHand,
         clef: Clef,
         baseTitle: String,
         idPrefix: String,
@@ -310,7 +313,9 @@ public enum MIDIImporter {
             clef: clef,
             keySignatureFifths: 0,
             timeSignature: timeSignature,
-            measures: measures
+            measures: measures,
+            pieceID: idPrefix,
+            hand: hand
         )
     }
 
@@ -354,12 +359,19 @@ public enum MIDIImporter {
 
     private static func slug(_ text: String) -> String {
         let mapped = text.lowercased().map { character -> Character in
-            if character.isASCII, character.isLetter || character.isNumber {
+            if character.isLetter || character.isNumber {
                 return character
             }
             return "-"
         }
         let collapsed = String(mapped).split(separator: "-").joined(separator: "-")
-        return collapsed.isEmpty ? "score" : collapsed
+        if !collapsed.isEmpty { return collapsed }
+        // Names made only of punctuation/symbols: use a stable FNV-1a hash so
+        // distinct files never share imported piece ids.
+        var hash: UInt32 = 2_166_136_261
+        for byte in text.utf8 {
+            hash = (hash ^ UInt32(byte)) &* 16_777_619
+        }
+        return "score-" + String(hash, radix: 16)
     }
 }

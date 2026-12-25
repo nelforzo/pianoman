@@ -16,10 +16,17 @@ enum PracticeMode: String, CaseIterable, Identifiable {
 
 enum ScoreViewMode: String, CaseIterable, Identifiable {
     case staff
+    case grand
     case lane
 
     var id: String { rawValue }
-    var title: String { self == .staff ? "Staff" : "Lane" }
+    var title: String {
+        switch self {
+        case .staff: "Staff"
+        case .grand: "Grand"
+        case .lane: "Lane"
+        }
+    }
 }
 
 enum TempoPhase: Equatable {
@@ -143,6 +150,10 @@ final class SessionModel: ObservableObject {
     // Playback (listening)
     @Published private(set) var isPlaying = false
     @Published private(set) var playbackCursorIndex: Int?
+    /// When on and the current drill belongs to a multi-hand imported piece,
+    /// Play/Listen plays every hand together. Off by default so Play only
+    /// sounds the selected hand unless asked otherwise.
+    @Published var playbackBothHands = false
 
     // Live input
     @Published private(set) var pressedNotes: Set<Int> = []
@@ -168,8 +179,12 @@ final class SessionModel: ObservableObject {
     private var playbackPlan: ScorePlayback?
     private var playbackStart: TimeInterval = 0
     private var playbackNextIndex = 0
-    /// MIDI note → elapsed time at which it should be released.
-    private var playbackActive: [Int: TimeInterval] = [:]
+    private struct ActivePlaybackNote {
+        let midiNote: Int
+        /// Elapsed time at which this event should be released.
+        let endTime: TimeInterval
+    }
+    private var playbackActive: [String: ActivePlaybackNote] = [:]
     private var midiNotes: Set<Int> = []
     private var simulatorNotes: Set<Int> = []
     private let midi = MIDIService()
@@ -219,7 +234,11 @@ final class SessionModel: ObservableObject {
             tempoBPM = value
         }
         if let index = args.firstIndex(of: "--view"), index + 1 < args.count {
-            viewMode = args[index + 1] == "lane" ? .lane : .staff
+            switch args[index + 1] {
+            case "lane": viewMode = .lane
+            case "grand": viewMode = .grand
+            default: viewMode = .staff
+            }
         }
         if args.contains("--start-tempo") {
             startTempo()
@@ -241,6 +260,28 @@ final class SessionModel: ObservableObject {
     var position: Int { practice.position }
     var playableCount: Int { practice.playableCount }
     var expectedMidiNote: Int? { practice.expectedMidiNote }
+
+    /// All drills extracted from the same imported piece (e.g. right + left
+    /// hand); just the current drill for built-in drills or single-staff files.
+    var pieceDrills: [Drill] {
+        guard let pieceID = drill.pieceID else { return [drill] }
+        let siblings = drills.filter { $0.pieceID == pieceID }
+        return siblings.isEmpty ? [drill] : siblings
+    }
+
+    var hasMultipleHands: Bool { pieceDrills.count > 1 }
+
+    /// Right + left hand drills when the piece has both, for the grand-staff view.
+    var grandStaffDrills: (right: Drill, left: Drill)? {
+        let siblings = pieceDrills
+        guard let right = siblings.first(where: { $0.hand == .right }),
+              let left = siblings.first(where: { $0.hand == .left }) else {
+            return nil
+        }
+        return (right, left)
+    }
+
+    var hasGrandStaff: Bool { grandStaffDrills != nil }
 
     var cursorState: PracticeCursorState {
         if completed { return .completed }
@@ -386,7 +427,8 @@ final class SessionModel: ObservableObject {
         guard !isPlaying else { return }
         stopTempo()
 
-        let plan = ScorePlayback(drill: drill, bpm: tempoBPM, leadIn: 0.25)
+        let playbackDrills = (playbackBothHands && hasMultipleHands) ? pieceDrills : [drill]
+        let plan = ScorePlayback(drills: playbackDrills, bpm: tempoBPM, leadIn: 0.25)
         guard !plan.isEmpty else { return }
 
         cancelTransientFeedback()
@@ -394,7 +436,7 @@ final class SessionModel: ObservableObject {
         playbackPlan = plan
         playbackNextIndex = 0
         playbackActive = [:]
-        playbackCursorIndex = plan.notes.first?.noteIndex
+        playbackCursorIndex = plan.noteIndex(at: 0, forDrill: drill.id)
         playbackStart = CACurrentMediaTime()
         isPlaying = true
 
@@ -416,12 +458,18 @@ final class SessionModel: ObservableObject {
         guard let plan = playbackPlan, isPlaying else { return }
         let elapsed = CACurrentMediaTime() - playbackStart
 
-        // Release notes whose sounding duration has elapsed.
-        let ending = playbackActive.filter { elapsed >= $0.value }.map(\.key)
-        for midiNote in ending {
-            playbackActive.removeValue(forKey: midiNote)
-            sampler.noteOff(midiNote: midiNote)
-            midi.sendNoteOff(midiNote: midiNote)
+        // Release finished events; only silence a pitch when no other active
+        // event (e.g. the other hand) still holds it.
+        let ending = playbackActive.filter { elapsed >= $0.value.endTime }
+        if !ending.isEmpty {
+            for (key, active) in ending {
+                playbackActive.removeValue(forKey: key)
+                let stillHeld = playbackActive.values.contains { $0.midiNote == active.midiNote }
+                if !stillHeld {
+                    sampler.noteOff(midiNote: active.midiNote)
+                    midi.sendNoteOff(midiNote: active.midiNote)
+                }
+            }
         }
 
         // Trigger every note whose start time has arrived.
@@ -430,17 +478,22 @@ final class SessionModel: ObservableObject {
             let note = plan.notes[playbackNextIndex]
             playbackNextIndex += 1
 
-            if playbackActive[note.midiNote] != nil {
-                playbackActive.removeValue(forKey: note.midiNote)
-                sampler.noteOff(midiNote: note.midiNote)
-                midi.sendNoteOff(midiNote: note.midiNote)
+            let key = "\(note.drillID)#\(note.noteIndex)"
+            let alreadySounding = playbackActive.values.contains { $0.midiNote == note.midiNote }
+            if !alreadySounding {
+                sampler.noteOn(midiNote: note.midiNote, velocity: 88)
+                midi.sendNoteOn(midiNote: note.midiNote, velocity: 88)
             }
-            sampler.noteOn(midiNote: note.midiNote, velocity: 88)
-            midi.sendNoteOn(midiNote: note.midiNote, velocity: 88)
-            playbackActive[note.midiNote] = note.startTime + note.duration
-            if playbackCursorIndex != note.noteIndex {
-                playbackCursorIndex = note.noteIndex
-            }
+            playbackActive[key] = ActivePlaybackNote(
+                midiNote: note.midiNote,
+                endTime: note.startTime + note.duration
+            )
+        }
+
+        // The cursor follows the displayed hand's line within the playback.
+        let cursor = plan.noteIndex(at: elapsed, forDrill: drill.id)
+        if playbackCursorIndex != cursor {
+            playbackCursorIndex = cursor
         }
 
         if elapsed >= plan.totalDuration {
@@ -451,9 +504,9 @@ final class SessionModel: ObservableObject {
     private func finishPlayback(completed: Bool) {
         playbackTask?.cancel()
         playbackTask = nil
-        for midiNote in Array(playbackActive.keys) {
-            sampler.noteOff(midiNote: midiNote)
-            midi.sendNoteOff(midiNote: midiNote)
+        for (_, active) in playbackActive {
+            sampler.noteOff(midiNote: active.midiNote)
+            midi.sendNoteOff(midiNote: active.midiNote)
         }
         playbackActive.removeAll()
         playbackPlan = nil
@@ -789,6 +842,24 @@ struct ContentView: View {
         return model.cursorState
     }
 
+    private var effectiveViewMode: ScoreViewMode {
+        if model.viewMode == .grand {
+            return model.hasGrandStaff ? .grand : .staff
+        }
+        return model.viewMode
+    }
+
+    private var viewOptions: [ScoreViewMode] {
+        model.hasGrandStaff ? [.staff, .grand, .lane] : [.staff, .lane]
+    }
+
+    private var viewModeBinding: Binding<ScoreViewMode> {
+        Binding(
+            get: { effectiveViewMode },
+            set: { newValue in model.viewMode = newValue }
+        )
+    }
+
     private var playbackStatusText: String {
         if let index = model.playbackCursorIndex,
            drill.notes.indices.contains(index),
@@ -999,14 +1070,14 @@ struct ContentView: View {
         HStack(spacing: 10) {
             Spacer()
 
-            Picker("View", selection: $model.viewMode) {
-                ForEach(ScoreViewMode.allCases) { mode in
+            Picker("View", selection: viewModeBinding) {
+                ForEach(viewOptions) { mode in
                     Text(mode.title).tag(mode)
                 }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            .frame(width: 128)
+            .frame(width: model.hasGrandStaff ? 184 : 128)
 
             Picker("Mode", selection: $model.practiceMode) {
                 ForEach(PracticeMode.allCases) { mode in
@@ -1032,7 +1103,8 @@ struct ContentView: View {
                 ScrollView {
                     VStack(spacing: 16) {
                         drillHeader(width: sheetWidth)
-                        if model.viewMode == .staff {
+                        switch effectiveViewMode {
+                        case .staff:
                             NotationSheet(
                                 drill: drill,
                                 cursorIndex: activeCursorIndex,
@@ -1040,7 +1112,7 @@ struct ContentView: View {
                                 cursorState: activeCursorState,
                                 noteColors: tempoNoteColors
                             )
-                        } else {
+                        case .lane:
                             NoteLaneSheet(
                                 drill: drill,
                                 cursorIndex: activeCursorIndex,
@@ -1048,6 +1120,26 @@ struct ContentView: View {
                                 cursorState: activeCursorState,
                                 noteColors: tempoNoteColors
                             )
+                        case .grand:
+                            if let pair = model.grandStaffDrills {
+                                GrandStaffSheet(
+                                    rightDrill: pair.right,
+                                    leftDrill: pair.left,
+                                    activeHand: model.drill.hand,
+                                    cursorIndex: activeCursorIndex,
+                                    maxWidth: sheetWidth,
+                                    cursorState: activeCursorState,
+                                    noteColors: tempoNoteColors
+                                )
+                            } else {
+                                NotationSheet(
+                                    drill: drill,
+                                    cursorIndex: activeCursorIndex,
+                                    maxWidth: sheetWidth,
+                                    cursorState: activeCursorState,
+                                    noteColors: tempoNoteColors
+                                )
+                            }
                         }
                         inputPanel(width: sheetWidth)
 
@@ -1178,7 +1270,15 @@ struct ContentView: View {
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .help("Listen to the whole drill at \(Int(model.tempoBPM)) BPM (change the speed in Tempo mode)")
+                .help("Listen at \(Int(model.tempoBPM)) BPM (change the speed in Tempo mode)")
+
+                if model.hasMultipleHands {
+                    Toggle("Both hands", isOn: $model.playbackBothHands)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .font(.caption)
+                        .help("Play both hands of this piece together; turn off to hear only the displayed hand")
+                }
 
                 Button {
                     model.playHint()
@@ -1283,7 +1383,16 @@ struct ContentView: View {
                     )
                 }
                 .disabled(active)
-                .help("Listen to the drill at \(Int(model.tempoBPM)) BPM")
+                .help("Listen at \(Int(model.tempoBPM)) BPM")
+
+                if model.hasMultipleHands {
+                    Toggle("Both hands", isOn: $model.playbackBothHands)
+                        .toggleStyle(.checkbox)
+                        .controlSize(.small)
+                        .font(.caption)
+                        .disabled(active)
+                        .help("Play both hands of this piece together; turn off to hear only the displayed hand")
+                }
 
                 HStack(spacing: 6) {
                     Text("\(Int(model.tempoBPM)) BPM")
@@ -1291,7 +1400,7 @@ struct ContentView: View {
                         .monospacedDigit()
                         .frame(width: 64, alignment: .leading)
                     Slider(value: $model.tempoBPM, in: 40...160, step: 1)
-                        .frame(width: 150)
+                        .frame(width: 115)
                 }
                 .disabled(active)
 

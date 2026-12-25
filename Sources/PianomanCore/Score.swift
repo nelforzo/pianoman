@@ -181,6 +181,11 @@ public struct DrillNote: Hashable, Sendable {
 }
 
 /// A single-staff exercise: one clef, one time signature, a list of measures.
+public enum DrillHand: String, Sendable, Codable {
+    case right
+    case left
+}
+
 public struct Drill: Identifiable, Sendable {
     public let id: String
     public let title: String
@@ -192,6 +197,11 @@ public struct Drill: Identifiable, Sendable {
     public let measureCount: Int
     public let notes: [DrillNote]
     public let notesByMeasure: [[DrillNote]]
+    /// Shared identifier for hand drills extracted from the same imported piece
+    /// (used to play both hands together). `nil` for built-in drills.
+    public let pieceID: String?
+    /// Which hand this drill belongs to, for imported two-hand pieces.
+    public let hand: DrillHand?
 
     public init(
         id: String,
@@ -200,7 +210,9 @@ public struct Drill: Identifiable, Sendable {
         clef: Clef = .treble,
         keySignatureFifths: Int = 0,
         timeSignature: TimeSignature = .common,
-        measures: [[ScoreNote]]
+        measures: [[ScoreNote]],
+        pieceID: String? = nil,
+        hand: DrillHand? = nil
     ) {
         self.id = id
         self.title = title
@@ -209,6 +221,8 @@ public struct Drill: Identifiable, Sendable {
         self.keySignatureFifths = keySignatureFifths
         self.timeSignature = timeSignature
         self.measureCount = measures.count
+        self.pieceID = pieceID
+        self.hand = hand
 
         var flattened: [DrillNote] = []
         var grouped: [[DrillNote]] = []

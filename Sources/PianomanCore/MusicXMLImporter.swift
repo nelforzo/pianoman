@@ -292,6 +292,14 @@ public enum MusicXMLImporter {
             if !partName.isEmpty { detailParts.append(partName) }
             if let handSuffix { detailParts.append(handSuffix.lowercased()) }
 
+            let pieceID = "import-\(idPrefix)-\(partID)"
+            let hand: DrillHand?
+            if stavesCount > 1 {
+                hand = staff == 1 ? .right : (staff == 2 ? .left : nil)
+            } else {
+                hand = nil
+            }
+
             drills.append(
                 Drill(
                     id: "import-\(idPrefix)-\(partID)-s\(staff)",
@@ -300,7 +308,9 @@ public enum MusicXMLImporter {
                     clef: clef,
                     keySignatureFifths: fifths,
                     timeSignature: timeSignature,
-                    measures: measures
+                    measures: measures,
+                    pieceID: pieceID,
+                    hand: hand
                 )
             )
         }
@@ -447,13 +457,20 @@ public enum MusicXMLImporter {
 
     private static func slug(_ text: String) -> String {
         let mapped = text.lowercased().map { character -> Character in
-            if character.isASCII, character.isLetter || character.isNumber {
+            if character.isLetter || character.isNumber {
                 return character
             }
             return "-"
         }
         let collapsed = String(mapped).split(separator: "-").joined(separator: "-")
-        return collapsed.isEmpty ? "score" : collapsed
+        if !collapsed.isEmpty { return collapsed }
+        // Names made only of punctuation/symbols: use a stable FNV-1a hash so
+        // distinct files never share imported piece ids.
+        var hash: UInt32 = 2_166_136_261
+        for byte in text.utf8 {
+            hash = (hash ^ UInt32(byte)) &* 16_777_619
+        }
+        return "score-" + String(hash, radix: 16)
     }
 }
 

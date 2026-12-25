@@ -62,3 +62,57 @@ import Testing
     #expect(playback.totalDuration == 0)
     #expect(playback.noteIndex(at: 0) == nil)
 }
+
+@Test func combinedPlaybackMergesHandsAndTiming() {
+    let right = Drill(
+        id: "rh",
+        title: "Right",
+        measures: [[
+            ScoreNote.rest(.half),
+            ScoreNote(Pitch(.e, 4), .half),
+        ]]
+    )
+    let left = Drill(
+        id: "lh",
+        title: "Left",
+        measures: [[
+            ScoreNote(Pitch(.c, 3), .whole),
+        ]]
+    )
+    let playback = ScorePlayback(drills: [right, left], bpm: 60, leadIn: 0)
+
+    #expect(playback.notes.count == 2)
+    let first = playback.notes[0]
+    #expect(first.drillID == "lh")
+    #expect(first.midiNote == 48)
+    #expect(abs(first.startTime - 0) < 1e-9)
+    #expect(abs(first.duration - 4 * 0.92) < 1e-6)
+
+    let second = playback.notes[1]
+    #expect(second.drillID == "rh")
+    #expect(second.noteIndex == 1)
+    #expect(second.midiNote == 64)
+    #expect(abs(second.startTime - 2) < 1e-9)
+    #expect(abs(second.duration - 2 * 0.92) < 1e-6)
+    #expect(abs(playback.totalDuration - (2 + 2 * 0.92 + 0.12)) < 1e-6)
+
+    // Cursor follows the displayed hand only.
+    #expect(playback.noteIndex(at: 0, forDrill: "rh") == 1)
+    #expect(playback.noteIndex(at: 1.9, forDrill: "rh") == 1)
+    #expect(playback.noteIndex(at: 2.0, forDrill: "rh") == 1)
+    #expect(playback.noteIndex(at: 0, forDrill: "lh") == 0)
+    #expect(playback.noteIndex(at: 100, forDrill: "lh") == 0)
+    #expect(playback.noteIndex(at: 0, forDrill: "missing") == nil)
+}
+
+@Test func combinedPlaybackStartsSimultaneousNotesTogether() {
+    let right = Drill(id: "rh", title: "Right", measures: [[ScoreNote(Pitch(.e, 4), .whole)]])
+    let left = Drill(id: "lh", title: "Left", measures: [[ScoreNote(Pitch(.c, 3), .whole)]])
+    let playback = ScorePlayback(drills: [right, left], bpm: 120, leadIn: 0.25)
+
+    #expect(playback.notes.count == 2)
+    #expect(abs(playback.notes[0].startTime - playback.notes[1].startTime) < 1e-9)
+    #expect(abs(playback.notes[0].startTime - 0.25) < 1e-9)
+    #expect(Set(playback.notes.map(\.midiNote)) == [48, 64])
+    #expect(playback.notes.map(\.drillID) == ["lh", "rh"]) // ties ordered by drill id
+}

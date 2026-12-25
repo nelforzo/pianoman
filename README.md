@@ -11,8 +11,10 @@ available MIDI/MusicXML sources**.
 > pitch split adjustable in the sidebar: Auto / C3 / C4 / C5), importer for `.mid`/`.midi` copied
 > into the imported library, a Staff | Lane view toggle with a piano-roll note view, and a
 > **Play** button that plays the whole drill (built-in or imported) at the Tempo-mode BPM with the
-> cursor following along. Sample scores: `Examples/ode-to-joy.musicxml`. The microphone fallback
-> is still to come.
+> cursor following along. Imported two-hand pieces get a **Both hands** checkbox (off by default)
+> to play both hands together, and a **Grand** view that shows treble + bass as one grand staff
+> with brace and shared barlines. Sample scores: `Examples/ode-to-joy.musicxml`. The microphone
+> fallback is still to come.
 
 ## Quick start (no Xcode needed)
 
@@ -175,7 +177,8 @@ from this list. Imports just need to produce it.
     (e.g. triplets) are approximated to the nearest standard value.
   - Not yet: key-signature symbols at the start of the staff (accidentals are printed per
     measure instead), mid-score clef/key/time changes, chords, slurs, repeats expansion, C clefs,
-    and simultaneous two-hand playback (each staff is a separate drill).
+    and hands-together notation/judging (each staff is still a separate drill — though **Play**
+    can sound both hands together).
   - `ImportedMusicStore` copies valid files to `~/Library/Application Support/Pianoman/Imported`
     and re-parses them on launch; drill ids are `import-<filename>-<part>-s<staff>`.
 
@@ -303,6 +306,20 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
   listening; **Stop** releases held notes immediately; natural completion returns Step mode to the
   first note (ready to practice). Changing drill/mode, restarting, starting a tempo run or moving
   the cursor stops playback. Timeline logic lives in `PianomanCore.ScorePlayback` (unit-tested).
+- **Both hands listening (implemented):** imported MusicXML/MIDI hand drills carry a shared
+  `pieceID` (and `hand` metadata), so the **Both hands** checkbox (shown when a piece has more than
+  one hand; off by default so Play only sounds the selected hand) makes Play/Listen play every
+  hand together in sync. The cursor follows the displayed hand's notes. Hand-split playback
+  timelines are unit-tested; piece ids preserve non-ASCII filenames so different pieces never
+  group together.
+- **Grand staff view (implemented):** for a two-hand imported piece, the `Staff | Grand | Lane`
+  toggle gains **Grand**: treble and bass are laid out as paired systems (like standard piano
+  notation — brace on the left, clefs/time signatures on both staves, aligned barlines, measure
+  numbers once per system, notes aligned by beat). `GrandStaffLayout` reuses the single-staff
+  layout for each hand, pads the shorter hand with whole-measure rests, and vertically pairs the
+  systems; `GrandStaffSheet` draws both plus the brace and connected barlines. The cursor follows
+  the selected hand; hands-together *judging* is still per hand (Step/Tempo modes practice one
+  hand at a time).
 - **Tempo mode (implemented):** one measure of count-in clicks, then the drill runs at the chosen
   BPM (40–160). Each note has a target time = count-in end + global beat × 60/BPM + latency offset;
   a played note within ±220 ms of a pending target with the same pitch is a hit (nearest pending

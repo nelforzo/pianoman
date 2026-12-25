@@ -160,6 +160,10 @@ private func trackName(_ name: String) -> [UInt8] {
     #expect(right.title == "Test Piece — Right hand")
     #expect(left.title == "Test Piece — Left hand")
     #expect(right.detail == "MIDI import · ♩ = 120")
+    #expect(right.pieceID == "import-midi-test-piece")
+    #expect(left.pieceID == "import-midi-test-piece")
+    #expect(right.hand == .right)
+    #expect(left.hand == .left)
     #expect(right.clef == .treble)
     #expect(left.clef == .bass)
     #expect(right.measureCount == 1)
@@ -215,6 +219,8 @@ private func trackName(_ name: String) -> [UInt8] {
     )
     #expect(shifted.count == 1)
     #expect(shifted[0].id == "import-midi-split-test-right")
+    #expect(shifted[0].pieceID == "import-midi-split-test")
+    #expect(shifted[0].hand == .right)
     #expect(shifted[0].notes.compactMap { $0.note.pitch?.displayName } == ["E3", "C4", "G4", "E3"])
     #expect(shifted[0].notes.map(\.beatInMeasure) == [0, 1, 2, 3])
 }
@@ -326,4 +332,22 @@ private func trackName(_ name: String) -> [UInt8] {
 
     store.removeAll()
     #expect(store.loadAll().isEmpty)
+}
+
+@Test func midiImportKeepsNonASCIIFileNamesDistinct() throws {
+    let track: [MIDIEvent] = [
+        (0, timeSig44),
+        (0, mOn(64)), (4, mOff(64)),
+        (0, mOn(67)), (4, mOff(67)),
+        (0, mOn(72)), (4, mOff(72)),
+        (0, mOn(76)), (4, mOff(76)),
+    ]
+    let data = smf(format: 0, ppq: 4, tracks: [track])
+    let first = try MIDIImporter.importData(data, fileName: "练习曲.mid")
+    let second = try MIDIImporter.importData(data, fileName: "前奏曲.mid")
+    #expect(!first.isEmpty)
+    #expect(!second.isEmpty)
+    #expect(first[0].pieceID != nil)
+    #expect(first[0].pieceID != second[0].pieceID)
+    #expect(first[0].id != second[0].id)
 }
