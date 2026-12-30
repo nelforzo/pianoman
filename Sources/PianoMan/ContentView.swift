@@ -3,8 +3,8 @@ import Foundation
 import QuartzCore
 import SwiftUI
 import UniformTypeIdentifiers
-import PianomanCore
-import PianomanMedia
+import PianoManCore
+import PianoManMedia
 
 enum PracticeMode: String, CaseIterable, Identifiable {
     case step
@@ -140,9 +140,9 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    private static let midiSplitDefaultsKey = "Pianoman.midiHandSplit"
-    private static let midiGridDefaultsKey = "Pianoman.midiGrid"
-    private static let midiPickupDefaultsKey = "Pianoman.midiPickup"
+    private static let midiSplitDefaultsKey = "PianoMan.midiHandSplit"
+    private static let midiGridDefaultsKey = "PianoMan.midiGrid"
+    private static let midiPickupDefaultsKey = "PianoMan.midiPickup"
 
     private static func midiSplitPersistedValue(_ split: MIDIHandSplit) -> Int {
         switch split {
@@ -1090,7 +1090,7 @@ struct ContentView: View {
                 model.importError = error.localizedDescription
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .pianomanImportScore)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .pianoManImportScore)) { _ in
             model.isShowingImporter = true
         }
         .alert("Library error", isPresented: importErrorPresented) {
@@ -1167,7 +1167,7 @@ struct ContentView: View {
                     .foregroundStyle(Color.accentColor)
 
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Pianoman")
+                    Text("Piano Man")
                         .font(.system(size: 20, weight: .bold, design: .rounded))
                     Text("Learn piano, one note at a time")
                         .font(.caption2)

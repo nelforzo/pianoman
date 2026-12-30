@@ -1,6 +1,6 @@
 import CoreMIDI
 import Foundation
-import PianomanCore
+import PianoManCore
 
 public struct MIDIDevice: Identifiable, Hashable, Sendable {
     public let id: Int32
@@ -51,17 +51,17 @@ public final class MIDIService: @unchecked Sendable {
     public func start() -> Bool {
         let refCon = Unmanaged.passUnretained(self).toOpaque()
 
-        var status = MIDIClientCreate("Pianoman" as CFString, midiNotifyProc, refCon, &client)
+        var status = MIDIClientCreate("Piano Man" as CFString, midiNotifyProc, refCon, &client)
         guard status == noErr else { return false }
 
-        status = MIDIInputPortCreate(client, "Pianoman Input" as CFString, midiReadProc, refCon, &inputPort)
+        status = MIDIInputPortCreate(client, "Piano Man Input" as CFString, midiReadProc, refCon, &inputPort)
         guard status == noErr else {
             MIDIClientDispose(client)
             client = 0
             return false
         }
 
-        status = MIDIOutputPortCreate(client, "Pianoman Output" as CFString, &outputPort)
+        status = MIDIOutputPortCreate(client, "Piano Man Output" as CFString, &outputPort)
         guard status == noErr else {
             MIDIPortDispose(inputPort)
             inputPort = 0

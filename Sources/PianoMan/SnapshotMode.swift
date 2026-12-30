@@ -2,7 +2,7 @@ import AppKit
 import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
-import PianomanCore
+import PianoManCore
 
 /// Renders the notation view to a PNG without opening a window.
 /// Useful for checking engraving changes from the command line.

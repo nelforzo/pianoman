@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PianomanCore
+@testable import PianoManCore
 
 private var odeToJoyURL: URL {
     URL(fileURLWithPath: #filePath)
@@ -220,7 +220,7 @@ private let simpleTuneXML = """
 
 @Test func importedMusicStoreCopiesAndReloads() throws {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("PianomanImports-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("PianoManImports-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: directory) }
 
     let store = ImportedMusicStore(directory: directory)
@@ -259,7 +259,7 @@ private let simpleTuneXML = """
 
 @Test func importsCompressedMXLArchive() throws {
     let folder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("PianomanMXLTest-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("PianoManMXLTest-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let metaDir = folder.appendingPathComponent("META-INF", isDirectory: true)
     try FileManager.default.createDirectory(at: metaDir, withIntermediateDirectories: true)

@@ -1,5 +1,5 @@
 import SwiftUI
-import PianomanCore
+import PianoManCore
 
 /// Colours for the sheet music, tuned for light and dark appearance.
 struct NotationPalette {

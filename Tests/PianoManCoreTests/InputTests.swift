@@ -1,5 +1,5 @@
 import Testing
-@testable import PianomanCore
+@testable import PianoManCore
 
 @Test func pitchFromMIDI() {
     #expect(Pitch.fromMIDI(60) == Pitch(.c, 4))

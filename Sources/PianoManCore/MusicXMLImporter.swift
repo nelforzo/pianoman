@@ -461,7 +461,7 @@ public enum MusicXMLImporter {
 
     private static func extractMXL(at url: URL) throws -> Data {
         let temp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("PianomanMXL-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("PianoManMXL-\(UUID().uuidString)", isDirectory: true)
         try? FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: temp) }
 

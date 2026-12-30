@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PianomanCore
+@testable import PianoManCore
 
 // MARK: - SMF byte builders
 
@@ -310,10 +310,10 @@ private func trackName(_ name: String) -> [UInt8] {
 
 @Test func importedStoreHandlesMIDIAndSplitOptions() throws {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("PianomanMIDIStore-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("PianoManMIDIStore-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let sourceFolder = FileManager.default.temporaryDirectory
-        .appendingPathComponent("PianomanMIDISource-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("PianoManMIDISource-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: sourceFolder) }
     try FileManager.default.createDirectory(at: sourceFolder, withIntermediateDirectories: true)
 

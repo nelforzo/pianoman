@@ -1,6 +1,6 @@
 import CoreGraphics
 import Testing
-@testable import PianomanCore
+@testable import PianoManCore
 
 @Test func pitchMidiNumbers() {
     #expect(Pitch(.c, 4).midi == 60)

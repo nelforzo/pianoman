@@ -243,9 +243,6 @@ public struct NotationLayout: Sendable {
         self.pageWidth = width
 
         let measureCount = max(drill.measureCount, 1)
-        let measureBeats: [Double] = (0..<measureCount).map {
-            max(drill.measureDuration(at: $0), 0.25)
-        }
         let resolvedSpacings: [MeasureSpacing]
         if let measureSpacings, measureSpacings.count >= measureCount {
             resolvedSpacings = Array(measureSpacings.prefix(measureCount))

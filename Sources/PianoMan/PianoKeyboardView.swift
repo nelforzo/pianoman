@@ -1,5 +1,5 @@
 import SwiftUI
-import PianomanCore
+import PianoManCore
 
 /// Dynamic on-screen keyboard showing roughly three octaves around the
 /// current/expected note (or a key being pressed), with note names.

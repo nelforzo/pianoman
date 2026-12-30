@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PianomanCore
+@testable import PianoManCore
 
 @Test func curriculumChaptersAndUniqueDrills() {
     let chapters = DrillLibrary.chapters
@@ -71,7 +71,7 @@ import Testing
 
 @Test func progressStoreRoundTrip() {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("PianomanTests-\(UUID().uuidString)", isDirectory: true)
+        .appendingPathComponent("PianoManTests-\(UUID().uuidString)", isDirectory: true)
     defer { try? FileManager.default.removeItem(at: directory) }
 
     let store = ProgressStore(directory: directory)

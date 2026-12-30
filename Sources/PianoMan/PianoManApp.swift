@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 extension Notification.Name {
-    static let pianomanImportScore = Notification.Name("Pianoman.importScore")
+    static let pianoManImportScore = Notification.Name("PianoMan.importScore")
 }
 
 private func openMusicLink(_ string: String) {
@@ -11,19 +11,19 @@ private func openMusicLink(_ string: String) {
 }
 
 @main
-struct PianomanApp: App {
+struct PianoManApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
     @MainActor
     init() {
-        // Dev aid: `Pianoman --snapshot out.png [--width 900] [--drill 0] [--cursor 2]`
+        // Dev aid: `PianoMan --snapshot out.png [--width 900] [--drill 0] [--cursor 2]`
         if SnapshotMode.runIfRequested() {
             exit(0)
         }
     }
 
     var body: some Scene {
-        Window("Pianoman", id: "main") {
+        Window("Piano Man", id: "main") {
             ContentView()
                 .frame(minWidth: 920, minHeight: 620)
         }
@@ -32,7 +32,7 @@ struct PianomanApp: App {
         .commands {
             CommandMenu("Find Music") {
                 Button("Import Score…") {
-                    NotificationCenter.default.post(name: .pianomanImportScore, object: nil)
+                    NotificationCenter.default.post(name: .pianoManImportScore, object: nil)
                 }
                 .keyboardShortcut("i", modifiers: .command)
 

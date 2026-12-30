@@ -1,4 +1,4 @@
-# Pianoman — a personal piano-learning app
+# Piano Man — a personal piano-learning app
 
 An app for learning piano from scratch: it shows notation with a moving cursor, listens to what you
 play, tells you whether you hit the right notes, and advances the sheet. Built to be used at a
@@ -34,7 +34,7 @@ bar with a BPM text field + stepper (30–240 BPM) and a reset-to-original-tempo
   listening; Stop releases notes; natural completion returns Practice to the first note. For
   imported two-hand pieces, a **Both hands** checkbox (off by default) plays both hands together in
   sync; the cursor follows the selected hand.
-- **Progress** — saved to `~/Library/Application Support/Pianoman/progress.json`:
+- **Progress** — saved to `~/Library/Application Support/Piano Man/progress.json`:
   `stepCompleted`, best tempo accuracy/hits/total, `lastPracticed`. Sidebar rows show checks,
   progress counts and best tempo percentages; the drill header repeats them as chips.
 
@@ -85,7 +85,7 @@ bar with a BPM text field + stepper (30–240 BPM) and a reset-to-original-tempo
     sixteenth slot). Compared with a Kunst der Fuge edition (771 identical left-hand notes, 527
     right-hand notes with extra ornaments, 536 tempo events) to confirm the file itself is clean.
 - **Library** — imported files are copied to
-  `~/Library/Application Support/Pianoman/Imported` and re-parsed on launch. Each imported piece
+  `~/Library/Application Support/Piano Man/Imported` and re-parsed on launch. Each imported piece
   is **one sidebar row**; a **Right hand | Left hand** picker in the detail bar switches hands
   (sidebar selection stays on the piece row). Right-click a piece row → **Delete from Library**
   removes the stored copy and its saved progress; your original file elsewhere is untouched.
@@ -111,7 +111,7 @@ bar with a BPM text field + stepper (30–240 BPM) and a reset-to-original-tempo
   rhythm and 3/4) — see §6.
 
 ### Build and tests
-- SwiftPM package (`PianomanCore`, `PianomanMedia`, `Pianoman`) + `scripts/bundle.sh`; no Xcode
+- SwiftPM package (`PianoManCore`, `PianoManMedia`, `PianoMan`) + `scripts/bundle.sh`; no Xcode
   needed. 65 Swift Testing tests cover layout, drills, parsers, judging, playback, progress and
   import-store behaviour.
 
@@ -131,22 +131,22 @@ bar with a BPM text field + stepper (30–240 BPM) and a reset-to-original-tempo
 
 ```sh
 swift test                              # core model + layout tests (Swift Testing)
-swift run Pianoman                      # dev run
-./scripts/bundle.sh && open build/Pianoman.app
+swift run PianoMan                      # dev run
+./scripts/bundle.sh && open "build/Piano Man.app"
 # (bundle.sh copies design/AppIcon.icns; source artwork: design/AppIcon-source.png)
 
 # render the sheet to a PNG without opening a window (dev aid)
-swift run Pianoman --snapshot /tmp/sheet.png [--width 900] [--drill 1] [--cursor 4]
+swift run PianoMan --snapshot /tmp/sheet.png [--width 900] [--drill 1] [--cursor 4]
 
 # dev launch flags: open straight into tempo mode / start the count-in
-open build/Pianoman.app --args --mode tempo --bpm 120 --start-tempo
+open "build/Piano Man.app" --args --mode tempo --bpm 120 --start-tempo
 
 # dev launch flags: import a MusicXML or MIDI file on launch (also copies it
 # into the imported library; or use the "Import Score…" button in the sidebar),
 # and optionally open the note-lane view
-open build/Pianoman.app --args --import "$PWD/Examples/ode-to-joy.musicxml"
-open build/Pianoman.app --args --import /path/to/piece.mid --view lane
-open build/Pianoman.app --args --import "$PWD/chopin_nocturne_op9_n2.mid" --view grand
+open "build/Piano Man.app" --args --import "$PWD/Examples/ode-to-joy.musicxml"
+open "build/Piano Man.app" --args --import /path/to/piece.mid --view lane
+open "build/Piano Man.app" --args --import "$PWD/chopin_nocturne_op9_n2.mid" --view grand
 ```
 
 Controls in the running app:
@@ -246,8 +246,8 @@ The app must also be usable **before the piano arrives** via a computer-keyboard
 | Metronome / playback | `AVAudioPlayerNode` host-time scheduled clicks; timer-driven note playback in the model |
 | Microphone | *(planned)* `AVAudioEngine` input tap + Accelerate/vDSP FFT; constrained detection |
 | File formats | Foundation `XMLDocument` (MusicXML); custom SMF parser (MIDI); `ImportedMusicStore` copies into Application Support |
-| Persistence | JSON at `~/Library/Application Support/Pianoman/progress.json` |
-| Packaging | SwiftPM + `scripts/bundle.sh` → `build/Pianoman.app`; hand-written Info.plist (incl. `NSMicrophoneUsageDescription`); ad-hoc `codesign` |
+| Persistence | JSON at `~/Library/Application Support/Piano Man/progress.json` |
+| Packaging | SwiftPM + `scripts/bundle.sh` → `build/Piano Man.app`; hand-written Info.plist (incl. `NSMicrophoneUsageDescription`); ad-hoc `codesign` |
 
 ### The one real cost: notation rendering
 
@@ -272,21 +272,21 @@ Only the Command Line Tools are installed, and that is enough — same conventio
 in `~/Developer` (Quilt: SwiftPM + `scripts/bundle.sh`; loom: `Makefile` + `swiftc`).
 
 - `Package.swift` (swift-tools 6.0, `.macOS(.v14)`), targets:
-  - `PianomanCore` — model, drill definitions, MusicXML/MIDI parsers, judging engine (unit-testable)
-  - `PianomanMedia` — CoreMIDI input/output, `AVAudioEngine` sampler, metronome (mic capture is planned)
-  - `Pianoman` — SwiftUI executable (`@main` App; `NSPrincipalClass = NSApplication` in Info.plist)
+  - `PianoManCore` — model, drill definitions, MusicXML/MIDI parsers, judging engine (unit-testable)
+  - `PianoManMedia` — CoreMIDI input/output, `AVAudioEngine` sampler, metronome (mic capture is planned)
+  - `PianoMan` — SwiftUI executable (`@main` App; `NSPrincipalClass = NSApplication` in Info.plist)
 - Tests with `swift test` (Swift Testing). On a CLT-only machine the Testing macro plugin lives at
   `/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing` and needs
   `.unsafeFlags(["-plugin-path", …])` in the test targets, as Quilt does.
 - `./scripts/bundle.sh`:
-  1. `swift build -c release --product Pianoman`
-  2. assemble `build/Pianoman.app/Contents/{MacOS,Resources}`
+  1. `swift build -c release --product PianoMan`
+  2. assemble `build/Piano Man.app/Contents/{MacOS,Resources}`
   3. write `Info.plist`: bundle id, `LSMinimumSystemVersion 14.0`, `NSPrincipalClass NSApplication`,
      `LSApplicationCategoryType public.app-category.music`, **`NSMicrophoneUsageDescription`**,
      optional document types for `.musicxml`/`.mxl`/`.mid`
   4. copy any resource bundle into `Resources` (the sampler currently uses the system DLS bank)
-  5. `codesign --force --sign - build/Pianoman.app` (ad-hoc), `codesign --verify --strict`
-- `swift run Pianoman` for quick dev loops; `open build/Pianoman.app` for the real thing
+  5. `codesign --force --sign - "build/Piano Man.app"` (ad-hoc), `codesign --verify --strict`
+- `swift run PianoMan` for quick dev loops; `open "build/Piano Man.app"` for the real thing
   (mic TCC prompts behave best when launched as a bundle).
 - `.gitignore`: `.build/`, `build/`, `.swiftpm/`, `.DS_Store`.
 
@@ -331,7 +331,7 @@ Both-hands playback.
   - Not yet: mid-score clef/key/time changes, slurs, repeats expansion, C clefs, and
     hands-together notation/judging (each staff is still a separate drill — though **Play** can
     sound both hands together, and the **Grand** view shows them as one grand staff).
-  - `ImportedMusicStore` copies valid files to `~/Library/Application Support/Pianoman/Imported`
+  - `ImportedMusicStore` copies valid files to `~/Library/Application Support/Piano Man/Imported`
     and re-parses them on launch; drill ids are `import-<filename>-<part>-s<staff>`.
 
 ### MIDI — best for *driving the engine*
@@ -399,7 +399,7 @@ optional hands-separate filter. Selecting the row opens the right hand (or the o
 shows both while **Both hands** plays both. The row shows a check when all hands are completed
 (or `1/2` when only one is), the best Tempo percentage, and a tooltip listing the hands.
 Right-click an imported piece row for **Delete from Library**: it removes the app's stored copy
-(under `Application Support/Pianoman/Imported`) and its saved progress; the original file on disk
+(under `Application Support/Piano Man/Imported`) and its saved progress; the original file on disk
 elsewhere is untouched.
 
 ### ABC and JSON — best for *authoring drills*
@@ -411,7 +411,7 @@ elsewhere is untouched.
 ### Recommended import behavior
 
 1. **File picker** accepting `.musicxml`, `.xml`, `.mxl`, `.mid`, `.midi` (implemented as “Import
-   Score…”). Imported files live in the in-app library under Application Support/Pianoman/Imported.
+   Score…”). Imported files live in the in-app library under Application Support/Piano Man/Imported.
 2. **MusicXML (implemented)** → native parser to internal model + native renderer for display and
    events (hands come from staves).
 3. **MIDI (implemented)** → parse events, quantize, **split hands** (tracks/channels or pitch,
@@ -478,7 +478,7 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
   keyboard, "✗ Heard G4 — play C4" for ~1.6 s; the cursor stays put. "Hear it" plays the expected
   note (app sampler + any connected MIDI destination). "Restart" resets the drill; ← → browse
   manually (moving off the last note re-opens the drill). State lives in `StepPractice` in
-  `PianomanCore`, unit-tested without UI/audio.
+  `PianoManCore`, unit-tested without UI/audio.
 - **Sound:** `PianoSampler` uses `AVAudioEngine` + `AVAudioUnitSampler` with the system DLS bank;
   simulated keys and hints sound through the Mac, real Casio input relies on the piano's own
   sound, and any connected MIDI destination also receives hint notes.
@@ -489,7 +489,7 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
   follows the sounding note and the readout shows `▶ Playing G4 · 150 BPM`; judging is paused while
   listening; **Stop** releases held notes immediately; natural completion returns Step mode to the
   first note (ready to practice). Changing drill/mode, restarting, starting a tempo run or moving
-  the cursor stops playback. Timeline logic lives in `PianomanCore.ScorePlayback` (unit-tested).
+  the cursor stops playback. Timeline logic lives in `PianoManCore.ScorePlayback` (unit-tested).
 - **Both hands listening (implemented):** imported MusicXML/MIDI hand drills carry a shared
   `pieceID` (and `hand` metadata), so the **Both hands** checkbox (shown when a piece has more than
   one hand; off by default so Play only sounds the selected hand) makes Play/Listen play every
@@ -546,7 +546,7 @@ The app should teach, not just grade. Short drills with pass criteria and spaced
 - Three-four bass — left hand, 3/4 time
 - Longer phrase — right hand, eight measures
 
-Progress is saved per drill in `~/Library/Application Support/Pianoman/progress.json`:
+Progress is saved per drill in `~/Library/Application Support/Piano Man/progress.json`:
 `stepCompleted`, best tempo accuracy/hits/total, and `lastPracticed`. Built-in sidebar rows show a
 green check and best tempo percentage; imported pieces show a per-piece summary (check when all
 hands are completed, `1/2` when one is) and clear their progress when deleted from the library.
@@ -572,25 +572,25 @@ Method books (Faber, Alfred, …) are copyrighted — author drills or use publi
 ## 7. MVP milestones
 
 1. ~~SwiftPM package + `scripts/bundle.sh`; SwiftUI shell + native notation view; authored
-   C-position drills with cursor~~ — **done** (`PianomanCore` + `Pianoman`; `PianomanMedia` comes
+   C-position drills with cursor~~ — **done** (`PianoManCore` + `PianoMan`; `PianoManMedia` comes
    with the MIDI/audio steps). Note: CLT-only builds cannot use the `@State` macro (the SDK's
    SwiftUI macro plugin is missing), so the UI uses `ObservableObject` + `@StateObject`.
 2. ~~Input abstraction: computer-keyboard simulator + CoreMIDI listener (no piano needed to
-   develop); route demo notes back out to the Casio~~ — **done** (`PianomanMedia.MIDIService`:
+   develop); route demo notes back out to the Casio~~ — **done** (`PianoManMedia.MIDIService`:
    CoreMIDI input port on all sources with running-status byte parser, device hot-plug refresh,
    output echo of simulator keys to every destination)
 3. ~~Sound: AVAudioUnitSampler + SoundFont; step-mode judging, correct/wrong feedback, cursor
-   advance~~ — **done** (`PianomanMedia.PianoSampler` loads the system
-   `gs_instruments.dls` bank, GM program 0; `PianomanCore.StepPractice` is the pure judging state
+   advance~~ — **done** (`PianoManMedia.PianoSampler` loads the system
+   `gs_instruments.dls` bank, GM program 0; `PianoManCore.StepPractice` is the pure judging state
    machine). Simulated keys and "Hear it" sound through the app; real MIDI input is not doubled.
 4. ~~Tempo mode: metronome, latency calibration, ±220 ms tolerance, accuracy stats~~ — **done**
-   (`PianomanCore.TempoPractice` timeline/judging state machine, unit-tested; `PianoSampler`
+   (`PianoManCore.TempoPractice` timeline/judging state machine, unit-tested; `PianoSampler`
    schedules all clicks sample-accurately against host time via `AVAudioPlayerNode`; audio output
    latency is added automatically and a ±150 ms trim stepper is available; per-note statuses drive
    green/red noteheads; summary reports hits, accuracy, mean error and late/early tendency).
 5. ~~Drill library + first curriculum chapters; progress saved locally~~ — **done** (12 drills in
    3 chapters; `DrillLibrary.chapters`; sidebar browser; `ProgressStore` JSON at
-   `~/Library/Application Support/Pianoman/progress.json`; step completion and best tempo accuracy
+   `~/Library/Application Support/Piano Man/progress.json`; step completion and best tempo accuracy
    per drill; rests are drawn as vector shapes because Apple Symbols lacks rest glyphs).
 6. ~~MusicXML import (native parser + renderer for the subset, event extraction)~~ — **done**
    (`MusicXMLImporter`, `.mxl` archive support, dotted notes, key-aware accidentals, per-staff

@@ -1,6 +1,6 @@
 import AVFoundation
 import Foundation
-import PianomanCore
+import PianoManCore
 
 /// Plays piano tones with `AVAudioUnitSampler` and metronome clicks with an
 /// `AVAudioPlayerNode`, using the system General MIDI DLS sound bank.

@@ -11,20 +11,20 @@ let testSwiftSettings: [SwiftSetting] = FileManager.default.fileExists(atPath: c
     : []
 
 let package = Package(
-    name: "Pianoman",
+    name: "PianoMan",
     platforms: [.macOS(.v14)],
     products: [
-        .library(name: "PianomanCore", targets: ["PianomanCore"]),
-        .library(name: "PianomanMedia", targets: ["PianomanMedia"]),
-        .executable(name: "Pianoman", targets: ["Pianoman"]),
+        .library(name: "PianoManCore", targets: ["PianoManCore"]),
+        .library(name: "PianoManMedia", targets: ["PianoManMedia"]),
+        .executable(name: "PianoMan", targets: ["PianoMan"]),
     ],
     targets: [
-        .target(name: "PianomanCore"),
-        .target(name: "PianomanMedia", dependencies: ["PianomanCore"]),
-        .executableTarget(name: "Pianoman", dependencies: ["PianomanCore", "PianomanMedia"]),
+        .target(name: "PianoManCore"),
+        .target(name: "PianoManMedia", dependencies: ["PianoManCore"]),
+        .executableTarget(name: "PianoMan", dependencies: ["PianoManCore", "PianoManMedia"]),
         .testTarget(
-            name: "PianomanCoreTests",
-            dependencies: ["PianomanCore"],
+            name: "PianoManCoreTests",
+            dependencies: ["PianoManCore"],
             swiftSettings: testSwiftSettings
         ),
     ]

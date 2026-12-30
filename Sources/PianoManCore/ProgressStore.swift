@@ -37,22 +37,14 @@ public struct PracticeProgress: Codable, Equatable, Sendable {
     }
 }
 
-/// Reads/writes `PracticeProgress` as JSON in Application Support/Pianoman.
+/// Reads/writes `PracticeProgress` as JSON in Application Support/Piano Man.
 public struct ProgressStore: Sendable {
     public let fileURL: URL
 
     /// Pass `directory` in tests; app use defaults to
-    /// `~/Library/Application Support/Pianoman/progress.json`.
+    /// `~/Library/Application Support/Piano Man/progress.json`.
     public init(directory: URL? = nil) {
-        let base: URL
-        if let directory {
-            base = directory
-        } else {
-            let support = FileManager.default
-                .urls(for: .applicationSupportDirectory, in: .userDomainMask)
-                .first ?? FileManager.default.temporaryDirectory
-            base = support.appendingPathComponent("Pianoman", isDirectory: true)
-        }
+        let base = directory ?? AppSupport.defaultDirectory()
         fileURL = base.appendingPathComponent("progress.json")
     }
 
@@ -77,7 +69,7 @@ public struct ProgressStore: Sendable {
             let data = try encoder.encode(progress)
             try data.write(to: fileURL, options: .atomic)
         } catch {
-            fputs("Pianoman: could not save progress: \(error)\n", stderr)
+            fputs("Piano Man: could not save progress: \(error)\n", stderr)
         }
     }
 }

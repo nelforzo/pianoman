@@ -1,5 +1,5 @@
 import SwiftUI
-import PianomanCore
+import PianoManCore
 
 /// Paper card showing a drill as a piano-roll note lane instead of staff
 /// notation. Useful for dense rhythms or MIDI imports where engraving a full

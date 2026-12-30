@@ -1,5 +1,5 @@
 import Testing
-@testable import PianomanCore
+@testable import PianoManCore
 
 private func noteOn(_ midi: Int) -> NoteInputEvent {
     NoteInputEvent(kind: .noteOn, midiNote: midi, velocity: 96, source: .simulator, timestamp: 0)

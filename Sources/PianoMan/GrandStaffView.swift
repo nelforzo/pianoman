@@ -1,5 +1,5 @@
 import SwiftUI
-import PianomanCore
+import PianoManCore
 
 /// Paper card showing both hands of an imported piece on a single grand staff
 /// (treble + bass joined by a brace, shared barlines and line breaks).

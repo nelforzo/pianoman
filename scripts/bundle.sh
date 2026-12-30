@@ -4,8 +4,9 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-APP_NAME="Pianoman"
-BUNDLE_ID="com.nelforzo.Pianoman"
+APP_NAME="Piano Man"
+PRODUCT_NAME="PianoMan"
+BUNDLE_ID="com.nelforzo.PianoMan"
 VERSION="0.1.0"
 BUILD_NUMBER="1"
 BUILD_DIR="$ROOT_DIR/build"
@@ -16,10 +17,10 @@ RESOURCES_DIR="$CONTENTS_DIR/Resources"
 ICON_PATH="$ROOT_DIR/design/AppIcon.icns"
 
 echo "Building $APP_NAME (release)..."
-swift build -c release --product "$APP_NAME"
+swift build -c release --product "$PRODUCT_NAME"
 
 BIN_DIR="$(swift build -c release --show-bin-path)"
-EXECUTABLE="$BIN_DIR/$APP_NAME"
+EXECUTABLE="$BIN_DIR/$PRODUCT_NAME"
 if [[ ! -x "$EXECUTABLE" ]]; then
     echo "error: release executable not found at $EXECUTABLE" >&2
     exit 1
@@ -72,7 +73,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Pianoman uses the microphone to recognize notes played on an acoustic piano.</string>
+    <string>Piano Man uses the microphone to recognize notes played on an acoustic piano.</string>
 </dict>
 </plist>
 PLIST

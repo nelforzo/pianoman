@@ -1,6 +1,6 @@
 import CoreGraphics
 import Testing
-@testable import PianomanCore
+@testable import PianoManCore
 
 @Test func grandStaffLayoutPairsStavesAndAlignsBarlines() {
     let right = Drill(

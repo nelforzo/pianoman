@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PianomanCore
+@testable import PianoManCore
 
 @Test func playbackTimelineForFiveFingerWalk() {
     // 120 BPM → 0.5 s per beat; lead-in 0.25 s.

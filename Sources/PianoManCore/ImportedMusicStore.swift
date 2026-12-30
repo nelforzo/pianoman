@@ -1,7 +1,7 @@
 import Foundation
 
 /// Manages the user's imported MusicXML files: copies them into
-/// `Application Support/Pianoman/Imported` and re-parses them on launch.
+/// `Application Support/Piano Man/Imported` and re-parses them on launch.
 public struct ImportedMusicStore: Sendable {
     public let directory: URL
 
@@ -12,11 +12,7 @@ public struct ImportedMusicStore: Sendable {
         if let directory {
             base = directory
         } else {
-            let support = FileManager.default
-                .urls(for: .applicationSupportDirectory, in: .userDomainMask)
-                .first ?? FileManager.default.temporaryDirectory
-            base = support
-                .appendingPathComponent("Pianoman", isDirectory: true)
+            base = AppSupport.defaultDirectory()
                 .appendingPathComponent("Imported", isDirectory: true)
         }
         self.directory = base
