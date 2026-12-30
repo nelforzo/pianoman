@@ -9,14 +9,37 @@ public enum MIDIHandSplit: Hashable, Sendable {
     case pitch(Int)
 }
 
+/// How the start of the piece is aligned to the first barline.
+public enum MIDIPickup: Hashable, Sendable {
+    /// Detect a likely pickup/anacrusis (default).
+    case automatic
+    /// Always start measure 1 at the first note.
+    case none
+    /// Use a fixed pickup length in quarter-note beats (e.g. 0.5 = eighth).
+    case beats(Double)
+}
+
 public struct MIDIImportOptions: Equatable, Sendable {
     public var handSplit: MIDIHandSplit
     /// Quantization grid in quarter-note beats (default = sixteenth note).
     public var grid: Double
+    /// Pickup/anacrusis handling (default = automatic detection).
+    public var pickup: MIDIPickup
+    /// When true, start from `grid` (normally 1/16) and refine to 1/32 or
+    /// 1/64 only when the source has off-grid ornaments/short notes that would
+    /// otherwise be collapsed into chords.
+    public var autoGrid: Bool
 
-    public init(handSplit: MIDIHandSplit = .automatic, grid: Double = 0.25) {
+    public init(
+        handSplit: MIDIHandSplit = .automatic,
+        grid: Double = 0.25,
+        pickup: MIDIPickup = .automatic,
+        autoGrid: Bool = false
+    ) {
         self.handSplit = handSplit
         self.grid = max(grid, 0.0625)
+        self.pickup = pickup
+        self.autoGrid = autoGrid
     }
 }
 
@@ -57,6 +80,7 @@ public enum MIDIImporter {
         struct Stream {
             let notes: [BeatNote]
             let name: String
+            let label: String
             var meanPitch: Double {
                 guard !notes.isEmpty else { return 60 }
                 return Double(notes.reduce(0) { $0 + $1.pitch }) / Double(notes.count)
@@ -67,7 +91,7 @@ public enum MIDIImporter {
         for (trackIndex, notes) in file.tracks.enumerated() {
             let trackName = trackIndex < file.trackNames.count ? file.trackNames[trackIndex] : ""
             let grouped = Dictionary(grouping: notes, by: \.channel)
-            for (_, channelNotes) in grouped.sorted(by: { $0.key < $1.key }) where !channelNotes.isEmpty {
+            for (channel, channelNotes) in grouped.sorted(by: { $0.key < $1.key }) where !channelNotes.isEmpty {
                 let beatNotes = channelNotes.map {
                     BeatNote(
                         pitch: $0.pitch,
@@ -75,7 +99,10 @@ public enum MIDIImporter {
                         end: Double($0.endTick) / ppq
                     )
                 }
-                streams.append(Stream(notes: beatNotes, name: trackName))
+                let label = trackName.isEmpty
+                    ? "track \(trackIndex + 1) ch \(channel + 1)"
+                    : trackName
+                streams.append(Stream(notes: beatNotes, name: trackName, label: label))
             }
         }
 
@@ -84,28 +111,44 @@ public enum MIDIImporter {
         // Trim leading silence once for the whole piece so both hands keep
         // their true relative timing (e.g. a left hand entering half a beat
         // after a right-hand pickup must not be shifted to beat 0).
-        let grid = options.grid
         let rawMinStart = streams.flatMap(\.notes).map(\.start).min() ?? 0
+        let grid = options.autoGrid
+            ? automaticGrid(streams: streams.map(\.notes), startingAt: options.grid)
+            : options.grid
+        var resolvedOptions = options
+        resolvedOptions.grid = grid
         let origin = (rawMinStart / grid).rounded() * grid
+        let pickupBeats = resolvePickup(
+            options.pickup,
+            streams: streams.map(\.notes),
+            origin: origin,
+            grid: grid,
+            measureLength: timeSignature.beatsPerMeasure
+        )
 
         var rightNotes: [BeatNote] = []
         var leftNotes: [BeatNote] = []
+        var handMapping: [String] = []
 
         switch options.handSplit {
         case .pitch(let splitPitch):
             splitByPitch(streams.flatMap(\.notes), threshold: splitPitch, right: &rightNotes, left: &leftNotes)
+            handMapping = ["pitch split at \(Pitch.fromMIDI(splitPitch).displayName)"]
 
         case .automatic:
             if streams.count == 1 {
                 splitByPitch(streams[0].notes, threshold: 60, right: &rightNotes, left: &leftNotes)
+                handMapping = ["1 stream · pitch split at C4"]
             } else {
                 var remaining: [Stream] = []
                 for stream in streams {
                     let name = stream.name.lowercased()
                     if name.contains("left") || name.contains("bass") || name.contains("lh") || name.contains("lower") {
                         leftNotes.append(contentsOf: stream.notes)
+                        handMapping.append("\(stream.label)→L")
                     } else if name.contains("right") || name.contains("treble") || name.contains("rh") || name.contains("upper") {
                         rightNotes.append(contentsOf: stream.notes)
+                        handMapping.append("\(stream.label)→R")
                     } else {
                         remaining.append(stream)
                     }
@@ -113,19 +156,25 @@ public enum MIDIImporter {
 
                 if remaining.count == 1 && (rightNotes.isEmpty || leftNotes.isEmpty) {
                     // No confident side information: split this stream by pitch.
-                    splitByPitch(remaining[0].notes, threshold: 60, right: &rightNotes, left: &leftNotes)
+                    let stream = remaining[0]
+                    splitByPitch(stream.notes, threshold: 60, right: &rightNotes, left: &leftNotes)
+                    handMapping.append("\(stream.label)→split at C4")
                 } else if !remaining.isEmpty {
                     let sorted = remaining.sorted { $0.meanPitch < $1.meanPitch }
                     let lowerCount = sorted.count / 2
                     for (index, stream) in sorted.enumerated() {
                         if index < lowerCount {
                             leftNotes.append(contentsOf: stream.notes)
+                            handMapping.append("\(stream.label)→L")
                         } else if index >= sorted.count - lowerCount {
                             rightNotes.append(contentsOf: stream.notes)
+                            handMapping.append("\(stream.label)→R")
                         } else if stream.meanPitch >= 60 {
                             rightNotes.append(contentsOf: stream.notes)
+                            handMapping.append("\(stream.label)→R")
                         } else {
                             leftNotes.append(contentsOf: stream.notes)
+                            handMapping.append("\(stream.label)→L")
                         }
                     }
                 }
@@ -137,6 +186,7 @@ public enum MIDIImporter {
                     rightNotes = []
                     leftNotes = []
                     splitByPitch(all, threshold: 60, right: &rightNotes, left: &leftNotes)
+                    handMapping = ["pitch split at C4"]
                 }
             }
         }
@@ -151,13 +201,14 @@ public enum MIDIImporter {
             hand: .right,
             clef: .treble,
             origin: origin,
+            pickupBeats: pickupBeats,
             baseTitle: baseTitle,
             idPrefix: idPrefix,
             detail: "MIDI import\(tempoText)",
             keySignatureFifths: keySignatureFifths,
             timeSignature: timeSignature,
             defaultBPM: file.tempoBPM,
-            options: options
+            options: resolvedOptions
         ) {
             drills.append(drill)
         }
@@ -169,27 +220,151 @@ public enum MIDIImporter {
             hand: .left,
             clef: .bass,
             origin: origin,
+            pickupBeats: pickupBeats,
             baseTitle: baseTitle,
             idPrefix: idPrefix,
             detail: "MIDI import\(tempoText)",
             keySignatureFifths: keySignatureFifths,
             timeSignature: timeSignature,
             defaultBPM: file.tempoBPM,
-            options: options
+            options: resolvedOptions
         ) {
             drills.append(drill)
         }
 
         guard !drills.isEmpty else { throw MIDIImportError.noNotes }
-        return drills
+
+        let inputNotes = file.notes.count
+        let outputNotes = drills.reduce(0) { total, drill in
+            total + drill.notes.reduce(0) { sum, note in
+                sum + (note.note.isRest ? 0 : note.note.pitches.count)
+            }
+        }
+        let droppedNotes = max(0, inputNotes - outputNotes)
+        var warnings: [String] = []
+        if droppedNotes > 0 {
+            let suggestion = grid > 0.0625 + 1e-9 ? " — try a finer MIDI grid (1/32 or 1/64)" : ""
+            warnings.append("\(droppedNotes) note\(droppedNotes == 1 ? "" : "s") lost in quantization\(suggestion)")
+        }
+        let diagnostics = ImportDiagnostics(
+            source: .midi,
+            format: "format \(file.format) · \(file.tracks.count) tracks · \(file.ticksPerQuarterNote) PPQ",
+            handMapping: handMapping.joined(separator: ", "),
+            inputNotes: inputNotes,
+            outputNotes: outputNotes,
+            droppedNotes: droppedNotes,
+            pickupBeats: pickupBeats,
+            gridBeats: grid,
+            measureCount: drills.first?.measureCount ?? 0,
+            warnings: warnings
+        )
+        return drills.map { $0.withDiagnostics(diagnostics) }
     }
 
     // MARK: - Helpers
+
+    /// Chooses the coarsest grid (from 1/16 down to 1/64) that avoids
+    /// same-pitch collisions and keeps almost all onsets on-grid. Simple or
+    /// slightly human-jittered MIDI stays at the requested grid; ornament-heavy
+    /// notation MIDI (like the Chopin file) refines to 1/64.
+    private static func automaticGrid(streams: [[BeatNote]], startingAt base: Double) -> Double {
+        let notes = streams.flatMap { $0 }
+        guard let minStart = notes.map(\.start).min(), !notes.isEmpty else { return base }
+        let candidates = [0.25, 0.125, 0.0625].filter { $0 <= base + 1e-9 }.sorted(by: >)
+        let resolvedCandidates = candidates.isEmpty ? [base] : candidates
+
+        var fallback = resolvedCandidates.last ?? base
+        for grid in resolvedCandidates {
+            var collisionKeys: Set<String> = []
+            var collisions = 0
+            var offGrid = 0
+            for note in notes {
+                let relative = note.start - minStart
+                let slots = relative / grid
+                let rounded = slots.rounded()
+                let residual = abs(slots - rounded)
+                if residual > 0.2 { offGrid += 1 }
+                let key = "\(Int(rounded))#\(note.pitch)"
+                if !collisionKeys.insert(key).inserted {
+                    collisions += 1
+                }
+            }
+            let offFraction = Double(offGrid) / Double(notes.count)
+            if collisions == 0 && offFraction <= 0.01 {
+                return grid
+            }
+            fallback = grid
+        }
+        return fallback
+    }
 
     private struct BeatNote {
         let pitch: Int
         let start: Double
         let end: Double
+    }
+
+    /// Resolves the pickup/anacrusis length in quarter-note beats.
+    private static func resolvePickup(
+        _ mode: MIDIPickup,
+        streams: [[BeatNote]],
+        origin: Double,
+        grid: Double,
+        measureLength: Double
+    ) -> Double {
+        switch mode {
+        case .none:
+            return 0
+        case .beats(let beats):
+            guard beats > 1e-9, beats < measureLength - 1e-6 else { return 0 }
+            return beats
+        case .automatic:
+            let allStreams = streams
+            // Collect (quantized relative start, pitch, stream index).
+            struct Event {
+                let start: Double
+                let pitch: Int
+                let stream: Int
+            }
+            var events: [Event] = []
+            for (streamIndex, notes) in allStreams.enumerated() {
+                for note in notes {
+                    let relative = max(0, note.start - origin)
+                    let quantized = (relative / grid).rounded() * grid
+                    events.append(Event(start: quantized, pitch: note.pitch, stream: streamIndex))
+                }
+            }
+            guard !events.isEmpty else { return 0 }
+
+            // A pickup is normally at most half a measure and, in practice,
+            // not longer than 1.5 beats. Requiring a structural downbeat (bass
+            // entry or a second stream joining) keeps ordinary late entries
+            // such as a left hand starting on beat 3 from being misread.
+            let maxPickup = min(measureLength / 2, 1.5)
+            let epsilon = grid / 4
+            let candidateStarts = Array(Set(events.map(\.start)))
+                .filter { $0 > epsilon && $0 <= maxPickup + epsilon }
+                .sorted()
+
+            for candidate in candidateStarts {
+                let before = events.filter { $0.start < candidate - epsilon }
+                let atCandidate = events.filter { abs($0.start - candidate) <= epsilon }
+                guard !before.isEmpty, !atCandidate.isEmpty else { continue }
+
+                let beforeMinPitch = before.map(\.pitch).min() ?? 60
+                let candidateMinPitch = atCandidate.map(\.pitch).min() ?? 60
+                let bassDrop = candidateMinPitch <= 55 && beforeMinPitch - candidateMinPitch >= 7
+                let streamsBefore = Set(before.map(\.stream)).count
+                let streamsAt = Set(atCandidate.map(\.stream)).count
+                let pitchesBefore = Set(before.map(\.pitch)).count
+                let multiStreamEntry = streamsBefore == 1 && streamsAt >= 2 && pitchesBefore <= 1
+
+                if bassDrop || multiStreamEntry {
+                    return candidate
+                }
+            }
+            return 0
+        }
     }
 
     private static func splitByPitch(
@@ -214,6 +389,7 @@ public enum MIDIImporter {
         hand: DrillHand,
         clef: Clef,
         origin: Double,
+        pickupBeats: Double,
         baseTitle: String,
         idPrefix: String,
         detail: String,
@@ -265,15 +441,33 @@ public enum MIDIImporter {
         let selected = groups.filter { $0.end > $0.start + 1e-9 }
         guard !selected.isEmpty else { return nil }
 
-        // Build measures.
+        // Build measures. A pickup shortens only measure 0; every following
+        // measure starts on the true downbeat and has full length.
         let measureLength = timeSignature.beatsPerMeasure
         let maxEnd = selected.map(\.end).max() ?? 0
-        let measureCount = max(1, Int(ceil((maxEnd - 1e-9) / measureLength)))
+        func bounds(for measureIndex: Int) -> (start: Double, end: Double) {
+            if pickupBeats > 0 {
+                if measureIndex == 0 {
+                    return (0, pickupBeats)
+                }
+                let start = pickupBeats + Double(measureIndex - 1) * measureLength
+                return (start, start + measureLength)
+            }
+            let start = Double(measureIndex) * measureLength
+            return (start, start + measureLength)
+        }
+        let measureCount: Int
+        if pickupBeats > 0 {
+            let remaining = max(0, maxEnd - pickupBeats)
+            measureCount = max(1, 1 + Int(ceil((remaining - 1e-9) / measureLength)))
+        } else {
+            measureCount = max(1, Int(ceil((maxEnd - 1e-9) / measureLength)))
+        }
         var measures: [[ScoreNote]] = []
 
         for measureIndex in 0..<measureCount {
-            let measureStart = Double(measureIndex) * measureLength
-            let measureEnd = measureStart + measureLength
+            let (measureStart, measureEnd) = bounds(for: measureIndex)
+            let currentMeasureLength = measureEnd - measureStart
             let inMeasure = selected.filter {
                 $0.start >= measureStart - 1e-9 && $0.start < measureEnd - 1e-9
             }
@@ -292,7 +486,7 @@ public enum MIDIImporter {
 
                 let nextStart = eventIndex + 1 < inMeasure.count
                     ? inMeasure[eventIndex + 1].start - measureStart
-                    : measureLength
+                    : currentMeasureLength
                 let maxBeats = max(0, min(event.end - event.start, nextStart - relativeStart))
                 let desired = event.end - event.start
                 guard let chosen = bestNoteValue(desired: desired, maxBeats: maxBeats) else {
@@ -309,8 +503,8 @@ public enum MIDIImporter {
                 current = relativeStart + scoreNote.beats
             }
 
-            if current < measureLength - 1e-6 {
-                appendRests(&notes, beats: measureLength - current)
+            if current < currentMeasureLength - 1e-6 {
+                appendRests(&notes, beats: currentMeasureLength - current)
             }
             measures.append(notes)
         }
@@ -325,7 +519,8 @@ public enum MIDIImporter {
             measures: measures,
             pieceID: idPrefix,
             hand: hand,
-            defaultBPM: defaultBPM
+            defaultBPM: defaultBPM,
+            pickupBeats: pickupBeats
         )
     }
 
@@ -335,7 +530,7 @@ public enum MIDIImporter {
         desired: Double,
         maxBeats: Double
     ) -> (value: NoteValue, dots: Int)? {
-        guard maxBeats >= 0.25 - 1e-6 else { return nil }
+        guard maxBeats >= NoteValue.sixtyFourth.beats - 1e-6 else { return nil }
         var best: (value: NoteValue, dots: Int, beats: Double, difference: Double)?
         for dots in 0...2 {
             for value in NoteValue.allCases {

@@ -100,24 +100,26 @@ enum NoteLaneRenderer {
             }
         }
 
-        // Measure lines and numbers.
-        let beatsPerMeasure = max(layout.drill.timeSignature.beatsPerMeasure, 0.25)
-        for measure in 0...layout.measureCount {
-            let x = layout.x(forBeat: Double(measure) * beatsPerMeasure)
+        // Measure lines and numbers (honours a shorter pickup measure).
+        for (measure, startBeat) in layout.measureStartBeats.enumerated() {
+            let x = layout.x(forBeat: startBeat)
             var line = Path()
             line.move(to: CGPoint(x: x, y: top - 4))
             line.addLine(to: CGPoint(x: x, y: bottom))
             context.stroke(line, with: .color(ink.opacity(measure == 0 ? 0.30 : 0.16)), lineWidth: 1)
-            if measure < layout.measureCount {
-                context.draw(
-                    Text(verbatim: "\(measure + 1)")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(palette.mutedInk),
-                    at: CGPoint(x: x + 4, y: top - 16),
-                    anchor: .leading
-                )
-            }
+            context.draw(
+                Text(verbatim: "\(measure + 1)")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(palette.mutedInk),
+                at: CGPoint(x: x + 4, y: top - 16),
+                anchor: .leading
+            )
         }
+        let endX = layout.x(forBeat: layout.totalBeats)
+        var endLine = Path()
+        endLine.move(to: CGPoint(x: endX, y: top - 4))
+        endLine.addLine(to: CGPoint(x: endX, y: bottom))
+        context.stroke(endLine, with: .color(ink.opacity(0.16)), lineWidth: 1)
 
         // Note bars.
         for bar in layout.bars {

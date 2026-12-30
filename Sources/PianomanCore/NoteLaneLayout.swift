@@ -19,6 +19,7 @@ public struct NoteLaneLayout: Sendable {
     public let topMargin: CGFloat
     public let bottomMargin: CGFloat
     public let measureCount: Int
+    public let measureStartBeats: [Double]
     public let totalBeats: Double
     public let lowestMidi: Int
     public let highestMidi: Int
@@ -34,8 +35,7 @@ public struct NoteLaneLayout: Sendable {
         self.topMargin = 28
         self.bottomMargin = 16
 
-        let beatsPerMeasure = max(drill.timeSignature.beatsPerMeasure, 0.25)
-        var maxEnd = beatsPerMeasure
+        var maxEnd = drill.totalBeats > 0 ? drill.totalBeats : max(drill.timeSignature.beatsPerMeasure, 0.25)
         var lowest: Int?
         var highest: Int?
         for note in drill.notes {
@@ -45,9 +45,11 @@ public struct NoteLaneLayout: Sendable {
             highest = max(highest ?? midi, midi)
         }
 
-        let measures = max(1, Int(ceil((maxEnd - 1e-9) / beatsPerMeasure)))
+        let measures = max(drill.measureCount, 1)
         self.measureCount = measures
-        self.totalBeats = Double(measures) * beatsPerMeasure
+        let starts = (0..<measures).map { drill.measureStartBeat($0) }
+        self.measureStartBeats = starts
+        self.totalBeats = max(maxEnd, drill.totalBeats, drill.timeSignature.beatsPerMeasure)
 
         let low = (lowest ?? 48) - 1
         let high = (highest ?? 72) + 1
@@ -81,9 +83,7 @@ public struct NoteLaneLayout: Sendable {
     /// Preferred single-line width for a note-lane strip (enough room per beat
     /// to be readable; the view scrolls horizontally when wider than available).
     public static func preferredWidth(for drill: Drill, beatWidth: CGFloat = 40) -> CGFloat {
-        let beatsPerMeasure = max(drill.timeSignature.beatsPerMeasure, 0.25)
-        let measures = max(drill.measureCount, 1)
-        let totalBeats = Double(measures) * beatsPerMeasure
+        let totalBeats = max(drill.totalBeats, drill.timeSignature.beatsPerMeasure, 0.25)
         return 36 + 14 + CGFloat(totalBeats) * beatWidth + 1
     }
 

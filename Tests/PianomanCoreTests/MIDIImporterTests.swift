@@ -413,11 +413,14 @@ private func trackName(_ name: String) -> [UInt8] {
     ]
     let drills = try MIDIImporter.importData(
         smf(format: 1, ppq: 4, tracks: [rightTrack, leftTrack]),
-        fileName: "pickup.mid"
+        fileName: "pickup.mid",
+        options: MIDIImportOptions(pickup: .none)
     )
     #expect(drills.count == 2)
     let right = drills[0]
     let left = drills[1]
+    #expect(right.pickupBeats == 0)
+    #expect(left.pickupBeats == 0)
 
     // Right starts at beat 0 with an eighth note.
     #expect(right.notes[0].note.isRest == false)
@@ -439,4 +442,128 @@ private func trackName(_ name: String) -> [UInt8] {
     let firstLeft = playback.notes.first { $0.drillID == left.id }
     #expect(firstRight?.startTime == 0)
     #expect(firstLeft?.startTime == 0.5)
+}
+
+@Test func midiImportAutoDetectsPickupAndDiagnostics() throws {
+    // Same shape as the Chopin opening: a single high eighth pickup, then the
+    // left hand and a fuller right-hand entry on beat 0.5.
+    let rightTrack: [MIDIEvent] = [
+        (0, timeSig44),
+        (0, trackName("upper")),
+        (0, mOn(70)), (2, mOff(70)),
+        (0, mOn(79)), (8, mOff(79)),
+    ]
+    let leftTrack: [MIDIEvent] = [
+        (0, trackName("lower")),
+        (2, mOn(39)), (2, mOff(39)),
+        (0, mOn(55)), (4, mOff(55)),
+        (0, mOn(63)), (4, mOff(63)),
+    ]
+    let drills = try MIDIImporter.importData(
+        smf(format: 1, ppq: 4, tracks: [rightTrack, leftTrack]),
+        fileName: "pickup-auto.mid"
+    )
+    #expect(drills.count == 2)
+    let right = drills[0]
+    let left = drills[1]
+
+    // Both hands share the detected 0.5-beat pickup origin, so the first
+    // measure is an eighth-long anacrusis and measure 2 starts at beat 0.5.
+    #expect(right.pickupBeats == 0.5)
+    #expect(left.pickupBeats == 0.5)
+    #expect(right.measureCount == 2)
+    #expect(left.measureCount == 2)
+    #expect(right.measureDuration(at: 0) == 0.5)
+    #expect(right.measureStartBeat(1) == 0.5)
+    #expect(right.notesByMeasure[0].count == 1)
+    #expect(right.notesByMeasure[0][0].note.pitch?.midi == 70)
+    #expect(right.notesByMeasure[1][0].note.pitch?.midi == 79)
+    #expect(right.notesByMeasure[1][0].beatInMeasure == 0)
+
+    // The left hand rests during the pickup, then enters cleanly on beat 0 of
+    // measure 2.
+    #expect(left.notesByMeasure[0].map(\.note.isRest) == [true])
+    #expect(left.notesByMeasure[0][0].note.value == .eighth)
+    #expect(left.notesByMeasure[1][0].note.pitch?.midi == 39)
+    #expect(left.notesByMeasure[1][0].beatInMeasure == 0)
+
+    // Playback timing is unchanged: right pickup at 0, left entry at 0.5.
+    let playback = ScorePlayback(drills: [right, left], bpm: 60, leadIn: 0)
+    #expect(playback.notes.first { $0.drillID == right.id }?.startTime == 0)
+    #expect(playback.notes.first { $0.drillID == left.id }?.startTime == 0.5)
+
+    // Manual override and diagnostics.
+    let forced = try MIDIImporter.importData(
+        smf(format: 1, ppq: 4, tracks: [rightTrack, leftTrack]),
+        fileName: "pickup-auto.mid",
+        options: MIDIImportOptions(pickup: .beats(1.0))
+    )
+    #expect(forced[0].pickupBeats == 1.0)
+
+    let diagnostics = try #require(right.importDiagnostics)
+    #expect(diagnostics.source == .midi)
+    #expect(diagnostics.inputNotes == 5)
+    #expect(diagnostics.outputNotes == 5)
+    #expect(diagnostics.droppedNotes == 0)
+    #expect(diagnostics.pickupBeats == 0.5)
+    #expect(diagnostics.gridBeats == 0.25)
+    #expect(diagnostics.handMapping?.contains("upper→R") == true)
+    #expect(diagnostics.handMapping?.contains("lower→L") == true)
+}
+
+@Test func midiImportThirtySecondGridKeepsShortNotes() throws {
+    // ppq 8 → one tick = 0.125 beat = a 32nd note.
+    let track: [MIDIEvent] = [
+        (0, timeSig44),
+        (0, mOn(60)), (1, mOff(60)),
+        (0, mOn(62)), (1, mOff(62)),
+        (0, mOn(64)), (1, mOff(64)),
+        (0, mOn(65)), (1, mOff(65)),
+    ]
+    let drills = try MIDIImporter.importData(
+        smf(format: 0, ppq: 8, tracks: [track]),
+        fileName: "ornaments.mid",
+        options: MIDIImportOptions(grid: 0.125)
+    )
+    let right = drills[0]
+    let attacks = right.notes.filter { !$0.note.isRest }
+    #expect(attacks.compactMap { $0.note.pitch?.midi } == [60, 62, 64, 65])
+    #expect(attacks.allSatisfy { $0.note.value == .thirtySecond })
+    #expect(attacks.map(\.beatInMeasure) == [0, 0.125, 0.25, 0.375])
+    #expect(abs(right.notesByMeasure[0].reduce(0.0) { $0 + $1.note.beats } - 4.0) < 1e-9)
+    #expect(right.importDiagnostics?.droppedNotes == 0)
+}
+
+@Test func midiImportAutoGridRefinesForFastGraceNotes() throws {
+    // ppq 16 → 1 tick = 0.0625 beat (a 64th note). Onsets 0, 0.0625, 0.125
+    // are off-grid at 1/16 and 1/32, so Auto must refine to 1/64.
+    let track: [MIDIEvent] = [
+        (0, timeSig44),
+        (0, mOn(60)), (1, mOff(60)),
+        (0, mOn(62)), (1, mOff(62)),
+        (0, mOn(64)), (2, mOff(64)),
+    ]
+    let drills = try MIDIImporter.importData(
+        smf(format: 0, ppq: 16, tracks: [track]),
+        fileName: "grace-auto.mid",
+        options: MIDIImportOptions(autoGrid: true)
+    )
+    let right = drills[0]
+    let attacks = right.notes.filter { !$0.note.isRest }
+    #expect(attacks.compactMap { $0.note.pitch?.midi } == [60, 62, 64])
+    #expect(attacks.map(\.note.value) == [.sixtyFourth, .sixtyFourth, .thirtySecond])
+    #expect(attacks.map(\.beatInMeasure) == [0, 0.0625, 0.125])
+    #expect(right.importDiagnostics?.gridBeats == 0.0625)
+    #expect(right.importDiagnostics?.droppedNotes == 0)
+
+    // The same file with a fixed 1/16 grid collapses the grace notes, which is
+    // exactly what Auto is meant to avoid.
+    let fixed = try MIDIImporter.importData(
+        smf(format: 0, ppq: 16, tracks: [track]),
+        fileName: "grace-auto.mid",
+        options: MIDIImportOptions(grid: 0.25)
+    )
+    #expect(fixed[0].importDiagnostics?.gridBeats == 0.25)
+    let fixedAttacks = fixed[0].notes.filter { !$0.note.isRest }
+    #expect(fixedAttacks.count < 3)
 }

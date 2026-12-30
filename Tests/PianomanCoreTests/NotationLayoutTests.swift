@@ -188,3 +188,82 @@ import Testing
     #expect(chord.heads[1].center.x > chord.heads[0].center.x)
     #expect(chord.heads[1].accidentalXOffset < chord.heads[0].accidentalXOffset)
 }
+
+@Test func layoutPositionsPickupMeasureNarrowerAndAlignsFollowingBars() {
+    let drill = Drill(
+        id: "pickup-layout",
+        title: "Pickup",
+        measures: [
+            [ScoreNote(Pitch(.b, 4), .eighth)],
+            [ScoreNote(Pitch(.g, 5), .half), ScoreNote.rest(.half)],
+        ],
+        pickupBeats: 0.5
+    )
+    #expect(drill.pickupBeats == 0.5)
+    #expect(drill.measureDuration(at: 0) == 0.5)
+    #expect(drill.measureDuration(at: 1) == 4)
+
+    let layout = NotationLayout(drill: drill, pageWidth: 824)
+    let system = layout.systems[0]
+    #expect(system.measures.count == 2)
+    let pickup = system.measures[0]
+    let firstFull = system.measures[1]
+    #expect(pickup.width < firstFull.width)
+    #expect(abs(firstFull.x - (pickup.x + pickup.width)) < 1e-9)
+    // Downbeat note starts at content start of measure 2, not offset.
+    let downbeat = layout.layout(forNoteAt: 1)!
+    #expect(abs(downbeat.center.x - (firstFull.contentStartX + firstFull.contentWidth * 0.25)) < 1e-6)
+
+    // Single-line width matches the variable-width layout so it stays one system.
+    let width = NotationLayout.singleLineWidth(for: drill)
+    let single = NotationLayout(drill: drill, pageWidth: width)
+    #expect(single.systems.count == 1)
+    #expect(single.systems[0].measures.count == 2)
+}
+
+@Test func thirtySecondAndSixtyFourthValues() {
+    #expect(NoteValue.thirtySecond.beats == 0.125)
+    #expect(NoteValue.sixtyFourth.beats == 0.0625)
+    #expect(NoteValue.thirtySecond.flagCount == 3)
+    #expect(NoteValue.sixtyFourth.flagCount == 4)
+    #expect(ScoreNote.match(beats: 0.125)?.value == .thirtySecond)
+    #expect(ScoreNote.match(beats: 0.0625)?.value == .sixtyFourth)
+    let pieces = ScoreNote.decompose(beats: 0.1875)
+    #expect(abs(pieces.reduce(0.0) { $0 + ScoreNote(pitch: nil, value: $1.value, dots: $1.dots).beats } - 0.1875) < 1e-9)
+}
+
+@Test func denseMeasureGetsWiderSpacingForFastNotes() {
+    let fastNotes = (0..<8).map { index in
+        ScoreNote(Pitch.fromMIDI(60 + index), .sixteenth)
+    }
+    let drill = Drill(
+        id: "dense",
+        title: "Dense",
+        measures: [
+            fastNotes + [ScoreNote.rest(.half)],
+            [ScoreNote(Pitch(.c, 4), .whole)],
+        ]
+    )
+    let layout = NotationLayout(drill: drill, pageWidth: 900)
+    let system = layout.systems[0]
+    let denseMeasure = system.measures[0]
+    let plainMeasure = system.measures[1]
+
+    // Natural 4/4 width is 14 + 4*34 + 10 = 160; the notes are spread out
+    // locally so consecutive 16th-note centers are at least ~14pt apart.
+    #expect(denseMeasure.width >= 160)
+    #expect(plainMeasure.width > 0)
+    #expect(abs(plainMeasure.width - 160) < 1e-9)
+    let xs = (0..<8).map { layout.layout(forNoteAt: $0)!.center.x }
+    for index in 1..<xs.count {
+        #expect(xs[index] - xs[index - 1] >= 13.9)
+    }
+    // All notes stay inside the measure content area.
+    let contentEnd = denseMeasure.contentStartX + denseMeasure.contentWidth
+    #expect(xs.last! <= contentEnd)
+    // Single-line width matches the layout so it stays one system.
+    let width = NotationLayout.singleLineWidth(for: drill)
+    let single = NotationLayout(drill: drill, pageWidth: width)
+    #expect(single.systems.count == 1)
+    #expect(abs(single.systems[0].measures[0].width - denseMeasure.width) < 1e-9)
+}

@@ -28,7 +28,7 @@ public enum Clef: String, Sendable, Codable {
 }
 
 public enum NoteValue: String, CaseIterable, Sendable, Codable {
-    case whole, half, quarter, eighth, sixteenth
+    case whole, half, quarter, eighth, sixteenth, thirtySecond, sixtyFourth
 
     /// Duration in quarter-note beats.
     public var beats: Double {
@@ -38,12 +38,14 @@ public enum NoteValue: String, CaseIterable, Sendable, Codable {
         case .quarter: 1
         case .eighth: 0.5
         case .sixteenth: 0.25
+        case .thirtySecond: 0.125
+        case .sixtyFourth: 0.0625
         }
     }
 
     public var isFilled: Bool {
         switch self {
-        case .quarter, .eighth, .sixteenth: true
+        case .quarter, .eighth, .sixteenth, .thirtySecond, .sixtyFourth: true
         case .whole, .half: false
         }
     }
@@ -53,7 +55,21 @@ public enum NoteValue: String, CaseIterable, Sendable, Codable {
     }
 
     public var hasFlag: Bool {
-        self == .eighth || self == .sixteenth
+        switch self {
+        case .eighth, .sixteenth, .thirtySecond, .sixtyFourth: true
+        default: false
+        }
+    }
+
+    /// Number of flags (and beams) this value uses; 0 for unflagged notes.
+    public var flagCount: Int {
+        switch self {
+        case .eighth: 1
+        case .sixteenth: 2
+        case .thirtySecond: 3
+        case .sixtyFourth: 4
+        default: 0
+        }
     }
 
     public var displayName: String {
@@ -63,6 +79,8 @@ public enum NoteValue: String, CaseIterable, Sendable, Codable {
         case .quarter: "quarter note"
         case .eighth: "eighth note"
         case .sixteenth: "sixteenth note"
+        case .thirtySecond: "thirty-second note"
+        case .sixtyFourth: "sixty-fourth note"
         }
     }
 
@@ -74,6 +92,8 @@ public enum NoteValue: String, CaseIterable, Sendable, Codable {
         case .quarter: "\u{1D13D}"
         case .eighth: "\u{1D13E}"
         case .sixteenth: "\u{1D13F}"
+        case .thirtySecond: "\u{1D140}"
+        case .sixtyFourth: "\u{1D141}"
         }
     }
 }
@@ -105,6 +125,9 @@ public struct ScoreNote: Hashable, Sendable, Codable {
     public let value: NoteValue
     /// Number of augmentation dots (0 = none, 1 = ×1.5, 2 = ×1.75).
     public let dots: Int
+    /// Exact sounding duration when it differs from the notated value, e.g. a
+    /// triplet eighth (1/3 beat) displayed as an eighth note.
+    public let durationBeats: Double?
 
     /// First (lowest) pitch, for single-note callers; `nil` for a rest.
     public var pitch: Pitch? { pitches.first }
@@ -112,7 +135,7 @@ public struct ScoreNote: Hashable, Sendable, Codable {
     /// MIDI numbers for every pitch in the event.
     public var midiNotes: [Int] { pitches.map(\.midi) }
 
-    public init(pitches: [Pitch], value: NoteValue, dots: Int = 0) {
+    public init(pitches: [Pitch], value: NoteValue, dots: Int = 0, durationBeats: Double? = nil) {
         let uniqueSorted = Dictionary(
             pitches.map { ($0.midi, $0) },
             uniquingKeysWith: { first, _ in first }
@@ -122,14 +145,15 @@ public struct ScoreNote: Hashable, Sendable, Codable {
         self.pitches = uniqueSorted
         self.value = value
         self.dots = dots
+        self.durationBeats = durationBeats
     }
 
-    public init(pitch: Pitch?, value: NoteValue, dots: Int = 0) {
-        self.init(pitches: pitch.map { [$0] } ?? [], value: value, dots: dots)
+    public init(pitch: Pitch?, value: NoteValue, dots: Int = 0, durationBeats: Double? = nil) {
+        self.init(pitches: pitch.map { [$0] } ?? [], value: value, dots: dots, durationBeats: durationBeats)
     }
 
-    public init(_ pitch: Pitch, _ value: NoteValue, dots: Int = 0) {
-        self.init(pitches: [pitch], value: value, dots: dots)
+    public init(_ pitch: Pitch, _ value: NoteValue, dots: Int = 0, durationBeats: Double? = nil) {
+        self.init(pitches: [pitch], value: value, dots: dots, durationBeats: durationBeats)
     }
 
     public static func rest(_ value: NoteValue, dots: Int = 0) -> ScoreNote {
@@ -138,8 +162,10 @@ public struct ScoreNote: Hashable, Sendable, Codable {
 
     public var isRest: Bool { pitches.isEmpty }
 
-    /// Sounding duration in quarter-note beats, including augmentation dots.
+    /// Sounding duration in quarter-note beats, including augmentation dots
+    /// (or the exact duration override for tuplets).
     public var beats: Double {
+        if let durationBeats { return durationBeats }
         guard dots > 0 else { return value.beats }
         return value.beats * (2.0 - 1.0 / Double(1 << dots))
     }
@@ -165,7 +191,8 @@ public struct ScoreNote: Hashable, Sendable, Codable {
         var result: [(value: NoteValue, dots: Int)] = []
         let candidates: [(NoteValue, Int)] = [
             (.whole, 0), (.half, 1), (.half, 0), (.quarter, 1), (.quarter, 0),
-            (.eighth, 1), (.eighth, 0), (.sixteenth, 0),
+            (.eighth, 1), (.eighth, 0), (.sixteenth, 1), (.sixteenth, 0),
+            (.thirtySecond, 1), (.thirtySecond, 0), (.sixtyFourth, 0),
         ]
         while remaining > 1e-6 {
             var picked = false
@@ -220,6 +247,11 @@ public struct Drill: Identifiable, Sendable {
     public let hand: DrillHand?
     /// Suggested tempo in BPM (e.g. from a MIDI Set Tempo meta event).
     public let defaultBPM: Double?
+    /// Length of the first (pickup/anacrusis) measure in beats. 0 means the
+    /// first measure is a normal full measure.
+    public let pickupBeats: Double
+    /// Import summary, nil for built-in drills.
+    public let importDiagnostics: ImportDiagnostics?
 
     public init(
         id: String,
@@ -231,7 +263,9 @@ public struct Drill: Identifiable, Sendable {
         measures: [[ScoreNote]],
         pieceID: String? = nil,
         hand: DrillHand? = nil,
-        defaultBPM: Double? = nil
+        defaultBPM: Double? = nil,
+        pickupBeats: Double = 0,
+        importDiagnostics: ImportDiagnostics? = nil
     ) {
         self.id = id
         self.title = title
@@ -243,22 +277,34 @@ public struct Drill: Identifiable, Sendable {
         self.pieceID = pieceID
         self.hand = hand
         self.defaultBPM = defaultBPM
+        let fullMeasure = timeSignature.beatsPerMeasure
+        let validPickup = pickupBeats > 1e-9 && pickupBeats < fullMeasure - 1e-6 ? pickupBeats : 0
+        self.pickupBeats = validPickup
+        self.importDiagnostics = importDiagnostics
 
         var flattened: [DrillNote] = []
         var grouped: [[DrillNote]] = []
         var nextIndex = 0
-        let measureLength = timeSignature.beatsPerMeasure
+
+        func startBeat(for measureIndex: Int) -> Double {
+            guard measureIndex > 0 else { return 0 }
+            if validPickup > 0 {
+                return validPickup + Double(measureIndex - 1) * fullMeasure
+            }
+            return Double(measureIndex) * fullMeasure
+        }
 
         for (measureIndex, measure) in measures.enumerated() {
             var beatInMeasure: Double = 0
             var measureNotes: [DrillNote] = []
+            let measureStart = startBeat(for: measureIndex)
             for note in measure {
                 let drillNote = DrillNote(
                     index: nextIndex,
                     note: note,
                     measureIndex: measureIndex,
                     beatInMeasure: beatInMeasure,
-                    globalBeat: Double(measureIndex) * measureLength + beatInMeasure
+                    globalBeat: measureStart + beatInMeasure
                 )
                 measureNotes.append(drillNote)
                 flattened.append(drillNote)
@@ -270,6 +316,58 @@ public struct Drill: Identifiable, Sendable {
 
         self.notes = flattened
         self.notesByMeasure = grouped
+    }
+
+    /// Length of a measure in quarter-note beats. Measure 0 is the pickup
+    /// measure when `pickupBeats > 0`.
+    public func measureDuration(at index: Int) -> Double {
+        let full = timeSignature.beatsPerMeasure
+        if index == 0 && pickupBeats > 0 { return pickupBeats }
+        return full
+    }
+
+    /// Global beat at which a measure starts.
+    public func measureStartBeat(_ index: Int) -> Double {
+        guard index > 0 else { return 0 }
+        let full = timeSignature.beatsPerMeasure
+        if pickupBeats > 0 {
+            return pickupBeats + Double(index - 1) * full
+        }
+        return Double(index) * full
+    }
+
+    /// Total beats across all measures (including a pickup measure).
+    public var totalBeats: Double {
+        guard measureCount > 0 else { return 0 }
+        return measureStartBeat(measureCount)
+    }
+
+    /// Returns a copy carrying import diagnostics without changing identity or
+    /// note indices.
+    public func withDiagnostics(_ diagnostics: ImportDiagnostics?) -> Drill {
+        Drill(
+            id: id,
+            title: title,
+            detail: detail,
+            clef: clef,
+            keySignatureFifths: keySignatureFifths,
+            timeSignature: timeSignature,
+            measures: notesByMeasure.map { measure in
+                measure.map {
+                    ScoreNote(
+                        pitches: $0.note.pitches,
+                        value: $0.note.value,
+                        dots: $0.note.dots,
+                        durationBeats: $0.note.durationBeats
+                    )
+                }
+            },
+            pieceID: pieceID,
+            hand: hand,
+            defaultBPM: defaultBPM,
+            pickupBeats: pickupBeats,
+            importDiagnostics: diagnostics
+        )
     }
 
     /// Indices of notes the player is expected to perform (rests skipped).

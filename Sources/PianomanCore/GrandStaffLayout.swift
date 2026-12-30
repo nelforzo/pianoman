@@ -8,7 +8,14 @@ extension Drill {
     public func paddedMeasures(to count: Int) -> Drill {
         guard measureCount < count else { return self }
         var copiedMeasures: [[ScoreNote]] = notesByMeasure.map { measure in
-            measure.map { ScoreNote(pitch: $0.note.pitch, value: $0.note.value, dots: $0.note.dots) }
+            measure.map {
+                ScoreNote(
+                    pitches: $0.note.pitches,
+                    value: $0.note.value,
+                    dots: $0.note.dots,
+                    durationBeats: $0.note.durationBeats
+                )
+            }
         }
         let restPieces = ScoreNote.decompose(beats: timeSignature.beatsPerMeasure)
         let restMeasure = restPieces.map { ScoreNote.rest($0.value, dots: $0.dots) }
@@ -25,7 +32,9 @@ extension Drill {
             measures: copiedMeasures,
             pieceID: pieceID,
             hand: hand,
-            defaultBPM: defaultBPM
+            defaultBPM: defaultBPM,
+            pickupBeats: pickupBeats,
+            importDiagnostics: importDiagnostics
         )
     }
 }
@@ -79,7 +88,6 @@ public struct GrandStaffLayout: Sendable {
         metrics: NotationMetrics = NotationMetrics()
     ) -> CGFloat {
         let measures = max(rightDrill.measureCount, leftDrill.measureCount, 1)
-        let beats = max(rightDrill.timeSignature.beatsPerMeasure, leftDrill.timeSignature.beatsPerMeasure, 0.25)
         let keySigWidth = max(
             metrics.keySignatureWidth(fifths: rightDrill.keySignatureFifths),
             metrics.keySignatureWidth(fifths: leftDrill.keySignatureFifths)
@@ -88,9 +96,18 @@ public struct GrandStaffLayout: Sendable {
             metrics.timeSignatureWidth(for: rightDrill.timeSignature),
             metrics.timeSignatureWidth(for: leftDrill.timeSignature)
         )
+        let spacings = NotationLayout.measureSpacings(
+            for: [rightDrill, leftDrill],
+            measureCount: measures,
+            metrics: metrics
+        )
+        let measureWidth: CGFloat = spacings.reduce(0) { total, spacing in
+            total + metrics.measureLeadingPadding
+                + spacing.contentWidth + metrics.measureTrailingPadding
+        }
         return metrics.leadingMargin + metrics.trailingMargin
             + metrics.clefWidth + keySigWidth + timeSigWidth
-            + CGFloat(measures) * metrics.measureWidth(beats: beats) + 1
+            + measureWidth + 1
     }
 
     public init(
@@ -105,8 +122,23 @@ public struct GrandStaffLayout: Sendable {
         let targetMeasures = max(rightDrill.measureCount, leftDrill.measureCount)
         let rightPadded = rightDrill.paddedMeasures(to: targetMeasures)
         let leftPadded = leftDrill.paddedMeasures(to: targetMeasures)
-        let rightLayout = NotationLayout(drill: rightPadded, pageWidth: pageWidth, metrics: metrics)
-        let leftLayout = NotationLayout(drill: leftPadded, pageWidth: pageWidth, metrics: metrics)
+        let sharedSpacings = NotationLayout.measureSpacings(
+            for: [rightPadded, leftPadded],
+            measureCount: targetMeasures,
+            metrics: metrics
+        )
+        let rightLayout = NotationLayout(
+            drill: rightPadded,
+            pageWidth: pageWidth,
+            metrics: metrics,
+            measureSpacings: sharedSpacings
+        )
+        let leftLayout = NotationLayout(
+            drill: leftPadded,
+            pageWidth: pageWidth,
+            metrics: metrics,
+            measureSpacings: sharedSpacings
+        )
         self.rightLayout = rightLayout
         self.leftLayout = leftLayout
         self.pageWidth = rightLayout.pageWidth

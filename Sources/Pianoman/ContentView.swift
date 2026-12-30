@@ -93,7 +93,11 @@ final class SessionModel: ObservableObject {
     @Published var drillIndex = 0 {
         didSet {
             guard drillIndex != oldValue, drills.indices.contains(drillIndex) else { return }
-            resetPractice()
+            let all = drills
+            let oldPieceID = all.indices.contains(oldValue) ? all[oldValue].pieceID : nil
+            let newPieceID = all[drillIndex].pieceID
+            let samePiece = oldPieceID != nil && oldPieceID == newPieceID
+            resetPractice(preserveTempo: samePiece)
             stopTempo()
         }
     }
@@ -108,7 +112,8 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    @Published var viewMode: ScoreViewMode = .staff
+    /// `.grand` is the default; single-staff drills fall back to `.staff`.
+    @Published var viewMode: ScoreViewMode = .grand
 
     @Published var midiHandSplit: MIDIHandSplit = .automatic {
         didSet {
@@ -118,7 +123,26 @@ final class SessionModel: ObservableObject {
         }
     }
 
+    /// 0 means Auto (start at 1/16, refine to 1/32 or 1/64 when needed).
+    @Published var midiGrid: Double = 0 {
+        didSet {
+            guard midiGrid != oldValue else { return }
+            UserDefaults.standard.set(midiGrid, forKey: Self.midiGridDefaultsKey)
+            reloadImportedDrills()
+        }
+    }
+
+    @Published var midiPickup: MIDIPickup = .automatic {
+        didSet {
+            guard midiPickup != oldValue else { return }
+            UserDefaults.standard.set(Self.midiPickupPersistedValue(midiPickup), forKey: Self.midiPickupDefaultsKey)
+            reloadImportedDrills()
+        }
+    }
+
     private static let midiSplitDefaultsKey = "Pianoman.midiHandSplit"
+    private static let midiGridDefaultsKey = "Pianoman.midiGrid"
+    private static let midiPickupDefaultsKey = "Pianoman.midiPickup"
 
     private static func midiSplitPersistedValue(_ split: MIDIHandSplit) -> Int {
         switch split {
@@ -136,15 +160,41 @@ final class SessionModel: ObservableObject {
         }
     }
 
+    private static func midiPickupPersistedValue(_ pickup: MIDIPickup) -> String {
+        switch pickup {
+        case .automatic: "auto"
+        case .none: "none"
+        case .beats(let beats): "beats:\(beats)"
+        }
+    }
+
+    private static func loadMIDIPickup() -> MIDIPickup {
+        guard let raw = UserDefaults.standard.string(forKey: midiPickupDefaultsKey) else {
+            return .automatic
+        }
+        if raw == "none" { return .none }
+        if raw.hasPrefix("beats:"), let beats = Double(raw.dropFirst("beats:".count)) {
+            return .beats(beats)
+        }
+        return .automatic
+    }
+
+    private static func loadMIDIGrid() -> Double {
+        guard let stored = UserDefaults.standard.object(forKey: midiGridDefaultsKey) as? Double else {
+            return 0 // 0 = Auto
+        }
+        return [0, 0.5, 0.25, 0.125, 0.0625].contains(stored) ? stored : 0
+    }
+
     // Step mode
     @Published private(set) var cursorIndex = 0
     @Published private(set) var completed = false
     @Published private(set) var feedback: SessionFeedback = .none
 
-    // Tempo mode
+    // Tempo / BPM
     @Published var tempoBPM: Double = 72 {
         didSet {
-            let clamped = min(max(tempoBPM, 40), 160)
+            let clamped = min(max(tempoBPM, 30), 240)
             if tempoBPM != clamped {
                 tempoBPM = clamped
             }
@@ -196,7 +246,6 @@ final class SessionModel: ObservableObject {
     }
     private var playbackActive: [String: ActivePlaybackNote] = [:]
     private var midiNotes: Set<Int> = []
-    private var simulatorNotes: Set<Int> = []
     private let midi = MIDIService()
     private let sampler = PianoSampler()
     private var feedbackTask: Task<Void, Never>?
@@ -206,7 +255,9 @@ final class SessionModel: ObservableObject {
         cursorIndex = practice.cursorIndex
         progress = progressStore.load()
         midiHandSplit = Self.loadMIDIHandSplit()
-        importedDrills = importedStore.loadAll(midiOptions: MIDIImportOptions(handSplit: midiHandSplit))
+        midiGrid = Self.loadMIDIGrid()
+        midiPickup = Self.loadMIDIPickup()
+        importedDrills = importedStore.loadAll(midiOptions: midiImportOptions)
 
         audioAvailable = sampler.ensureRunning()
         audioIssue = sampler.loadError
@@ -224,7 +275,7 @@ final class SessionModel: ObservableObject {
                 self.midiDestinations = destinations
                 if sources.isEmpty {
                     self.midiNotes.removeAll()
-                    self.pressedNotes = self.midiNotes.union(self.simulatorNotes)
+                    self.pressedNotes = []
                 }
             }
         }
@@ -379,7 +430,7 @@ final class SessionModel: ObservableObject {
 
     var inputStatusText: String {
         if midiSources.isEmpty {
-            return midiAvailable ? "Keyboard simulator" : "Keyboard simulator (MIDI unavailable)"
+            return midiAvailable ? "No MIDI keyboard connected" : "No MIDI keyboard connected (MIDI unavailable)"
         }
         return midiSources.map(\.name).joined(separator: ", ")
     }
@@ -403,7 +454,15 @@ final class SessionModel: ObservableObject {
     // MARK: - MusicXML import
 
     private var midiImportOptions: MIDIImportOptions {
-        MIDIImportOptions(handSplit: midiHandSplit)
+        if midiGrid == 0 {
+            return MIDIImportOptions(
+                handSplit: midiHandSplit,
+                grid: 0.25,
+                pickup: midiPickup,
+                autoGrid: true
+            )
+        }
+        return MIDIImportOptions(handSplit: midiHandSplit, grid: midiGrid, pickup: midiPickup)
     }
 
     func importMusicXMLFiles(_ urls: [URL]) {
@@ -521,6 +580,12 @@ final class SessionModel: ObservableObject {
         } else {
             startPlayback()
         }
+    }
+
+    /// Resets the practice pointer to the first note (and stops listening or a
+    /// timed run if one is active). Bound to the R shortcut.
+    func resetPointer() {
+        startPractice()
     }
 
     func startPlayback() {
@@ -661,7 +726,39 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    // MARK: - Tempo-mode controls
+    // MARK: - Practice / timed-run controls
+
+    /// Enters (or restarts) wait-for-me practice at the start of the drill.
+    func startPractice() {
+        stopPlayback()
+        stopTempo()
+        cancelTransientFeedback()
+        if practiceMode != .step {
+            practiceMode = .step
+        }
+        practice.restart()
+        syncFromPractice()
+        feedback = .none
+    }
+
+    /// Starts a timed run (count-in + metronome + timing score) or stops it.
+    func toggleTimedRun() {
+        if tempoPhase.isActive {
+            stopTempo()
+            practiceMode = .step
+            return
+        }
+        stopPlayback()
+        if practiceMode != .tempo {
+            practiceMode = .tempo
+        }
+        startTempo()
+    }
+
+    func resetTempoToOriginal() {
+        guard let defaultBPM = drill.defaultBPM else { return }
+        tempoBPM = min(max(defaultBPM.rounded(), 30), 240)
+    }
 
     func startTempo() {
         guard practiceMode == .tempo else { return }
@@ -763,64 +860,16 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    // MARK: - Keyboard simulator
-
-    func simulatorKeyDown(_ key: String) {
-        guard let midiNote = KeyboardSimulator.midiNote(for: key) else { return }
-        guard !simulatorNotes.contains(midiNote) else { return }
-        midi.sendNoteOn(midiNote: midiNote, velocity: 96)
-        handle(
-            NoteInputEvent(
-                kind: .noteOn,
-                midiNote: midiNote,
-                velocity: 96,
-                source: .simulator,
-                timestamp: Date().timeIntervalSinceReferenceDate
-            )
-        )
-    }
-
-    func simulatorKeyUp(_ key: String) {
-        guard let midiNote = KeyboardSimulator.midiNote(for: key) else { return }
-        guard simulatorNotes.contains(midiNote) else { return }
-        midi.sendNoteOff(midiNote: midiNote)
-        handle(
-            NoteInputEvent(
-                kind: .noteOff,
-                midiNote: midiNote,
-                velocity: 0,
-                source: .simulator,
-                timestamp: Date().timeIntervalSinceReferenceDate
-            )
-        )
-    }
-
     // MARK: - Input handling and judging
 
     private func handle(_ event: NoteInputEvent) {
-        var notes = event.source == .midi ? midiNotes : simulatorNotes
         switch event.kind {
         case .noteOn:
-            notes.insert(event.midiNote)
+            midiNotes.insert(event.midiNote)
         case .noteOff:
-            notes.remove(event.midiNote)
+            midiNotes.remove(event.midiNote)
         }
-        if event.source == .midi {
-            midiNotes = notes
-        } else {
-            simulatorNotes = notes
-        }
-        pressedNotes = midiNotes.union(simulatorNotes)
-
-        // Simulated keys have no piano behind them, so the app sounds them.
-        if event.source == .simulator {
-            switch event.kind {
-            case .noteOn:
-                sampler.noteOn(midiNote: event.midiNote, velocity: event.velocity)
-            case .noteOff:
-                sampler.noteOff(midiNote: event.midiNote)
-            }
-        }
+        pressedNotes = midiNotes
 
         if event.kind == .noteOn {
             lastEvent = event
@@ -913,14 +962,17 @@ final class SessionModel: ObservableObject {
         completed = practice.completed
     }
 
-    private func resetPractice() {
+    private func resetPractice(preserveTempo: Bool = false) {
         stopPlayback()
         cancelTransientFeedback()
+        if practiceMode != .step {
+            practiceMode = .step
+        }
         practice = StepPractice(drill: drill)
         syncFromPractice()
         feedback = .none
-        if let defaultBPM = drill.defaultBPM {
-            tempoBPM = min(max(defaultBPM.rounded(), 40), 160)
+        if !preserveTempo, let defaultBPM = drill.defaultBPM {
+            tempoBPM = min(max(defaultBPM.rounded(), 30), 240)
         }
     }
 
@@ -950,11 +1002,18 @@ struct ContentView: View {
 
     private var activeCursorIndex: Int? {
         if model.isPlaying { return model.playbackCursorIndex }
-        return model.practiceMode == .tempo ? model.tempoCursorNoteIndex : model.cursorIndex
+        if model.practiceMode == .tempo,
+           model.tempoPhase != .idle,
+           let index = model.tempoCursorNoteIndex {
+            return index
+        }
+        return model.cursorIndex
     }
 
     private var activeCursorState: PracticeCursorState {
-        if model.isPlaying || model.practiceMode == .tempo { return .normal }
+        if model.isPlaying || (model.practiceMode == .tempo && model.tempoPhase != .idle) {
+            return .normal
+        }
         return model.cursorState
     }
 
@@ -966,12 +1025,12 @@ struct ContentView: View {
     }
 
     private var viewOptions: [ScoreViewMode] {
-        model.hasGrandStaff ? [.staff, .grand, .lane] : [.staff, .lane]
+        model.hasGrandStaff ? [.staff, .grand] : [.staff]
     }
 
     private var viewModeBinding: Binding<ScoreViewMode> {
         Binding(
-            get: { effectiveViewMode },
+            get: { effectiveViewMode == .grand ? .grand : .staff },
             set: { newValue in model.viewMode = newValue }
         )
     }
@@ -1041,10 +1100,9 @@ struct ContentView: View {
         }
         .background(
             KeyboardMonitor(
-                onKeyDown: { model.simulatorKeyDown($0) },
-                onKeyUp: { model.simulatorKeyUp($0) },
                 onArrow: { model.moveCursor(by: $0) },
-                onSpace: { model.togglePlayback() }
+                onSpace: { model.togglePlayback() },
+                onReset: { model.resetPointer() }
             )
             .frame(width: 0, height: 0)
         )
@@ -1171,6 +1229,45 @@ struct ContentView: View {
                     .frame(width: 112)
                     .help("How a single MIDI stream is split between hands. Changing this re-parses imported MIDI files.")
                 }
+
+                HStack(spacing: 6) {
+                    Text("MIDI grid")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Picker("MIDI grid", selection: $model.midiGrid) {
+                        Text("Auto").tag(0.0)
+                        Text("1/8").tag(0.5)
+                        Text("1/16").tag(0.25)
+                        Text("1/32").tag(0.125)
+                        Text("1/64").tag(0.0625)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(width: 112)
+                    .help("Quantization grid for MIDI import. Auto starts at 1/16 and refines to 1/32 or 1/64 when ornaments/grace notes would otherwise collapse into chords. Changing this re-parses imported MIDI files.")
+                }
+
+                HStack(spacing: 6) {
+                    Text("MIDI pickup")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Picker("MIDI pickup", selection: $model.midiPickup) {
+                        Text("Auto").tag(MIDIPickup.automatic)
+                        Text("Off").tag(MIDIPickup.none)
+                        Text("½ beat").tag(MIDIPickup.beats(0.5))
+                        Text("1 beat").tag(MIDIPickup.beats(1.0))
+                        Text("1½ beats").tag(MIDIPickup.beats(1.5))
+                        Text("2 beats").tag(MIDIPickup.beats(2.0))
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(width: 112)
+                    .help("Length of the first pickup/anacrusis measure. Auto detects a likely pickup; Off starts measure 1 on the first note. Changing this re-parses imported MIDI files.")
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -1248,36 +1345,32 @@ struct ContentView: View {
     // MARK: - Detail
 
     private var detailTopBar: some View {
-        HStack(spacing: 10) {
+        HStack {
             Spacer()
 
-            if model.hasMultipleHands {
-                Picker("Hand", selection: handSelectionBinding) {
-                    Text("Right hand").tag(DrillHand.right)
-                    Text("Left hand").tag(DrillHand.left)
+            VStack(alignment: .trailing, spacing: 8) {
+                if model.hasGrandStaff {
+                    Picker("View", selection: viewModeBinding) {
+                        ForEach(viewOptions) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 160)
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 190)
-            }
 
-            Picker("View", selection: viewModeBinding) {
-                ForEach(viewOptions) { mode in
-                    Text(mode.title).tag(mode)
+                if model.hasMultipleHands {
+                    Picker("Practice hand", selection: handSelectionBinding) {
+                        Text("Right hand").tag(DrillHand.right)
+                        Text("Left hand").tag(DrillHand.left)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 190)
+                    .help("Active practice hand. In Grand view the other hand stays visible as reference.")
                 }
             }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: model.hasGrandStaff ? 184 : 128)
-
-            Picker("Mode", selection: $model.practiceMode) {
-                ForEach(PracticeMode.allCases) { mode in
-                    Text(mode.title).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
-            .frame(width: 150)
         }
         .padding(.horizontal, 32)
         .padding(.top, 14)
@@ -1334,11 +1427,7 @@ struct ContentView: View {
                         }
                     inputPanel(width: sheetWidth)
 
-                    if model.practiceMode == .step {
-                        controls(width: sheetWidth)
-                    } else {
-                        tempoControls(width: sheetWidth)
-                    }
+                    transportControls(width: sheetWidth)
                 }
                 .padding(.top, 6)
                 .padding(.bottom, 22)
@@ -1360,6 +1449,13 @@ struct ContentView: View {
                 Text(drill.detail)
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                if let diagnostics = drill.importDiagnostics {
+                    Text(diagnostics.summary)
+                        .font(.caption)
+                        .foregroundStyle(diagnostics.warnings.isEmpty ? Color.secondary : Color.orange)
+                        .lineLimit(2)
+                        .help(diagnostics.warnings.isEmpty ? diagnostics.summary : diagnostics.warnings.joined(separator: "\n"))
+                }
             }
 
             Spacer()
@@ -1390,7 +1486,10 @@ struct ContentView: View {
     }
 
     private func inputPanel(width: CGFloat) -> some View {
-        VStack(spacing: 10) {
+        let noteWidth: CGFloat = 190
+        let spacing: CGFloat = 24
+        let keyboardWidth = min(600, max(320, width - noteWidth - spacing))
+        return VStack(spacing: 12) {
             HStack(spacing: 8) {
                 Circle()
                     .fill(model.hasMIDIInput ? Color.green : Color.secondary.opacity(0.45))
@@ -1420,93 +1519,246 @@ struct ContentView: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 } else {
-                    Text("Play with A W S E D F T G Y H U J K")
+                    Text("Connect a MIDI keyboard to play")
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
             }
             .frame(width: width)
 
-            PianoKeyboardView(
-                pressedNotes: model.pressedNotes,
-                wrongNotes: model.wrongNotes,
-                width: min(width, 600)
-            )
+            HStack(alignment: .center, spacing: spacing) {
+                PianoKeyboardView(
+                    pressedNotes: model.pressedNotes,
+                    wrongNotes: model.wrongNotes,
+                    focusNote: keyboardFocusNote,
+                    width: keyboardWidth
+                )
+                noteDisplay
+            }
+            .frame(width: width)
         }
         .padding(.top, 2)
     }
 
-    private func controls(width: CGFloat) -> some View {
-        let playbackIndex = model.isPlaying ? model.playbackCursorIndex : nil
-        let note: DrillNote? = {
-            if let playbackIndex, drill.notes.indices.contains(playbackIndex) {
-                return drill.notes[playbackIndex]
-            }
-            return model.currentNote
-        }()
-        let position: Int = {
-            if let playbackIndex,
-               let pos = drill.playableNoteIndices.firstIndex(of: playbackIndex) {
-                return pos + 1
-            }
-            return model.position
-        }()
-        let count = model.playableCount
+    /// The note the on-screen keyboard should keep in view: the most recently
+    /// pressed/held MIDI note if any, otherwise the currently expected note.
+    private var keyboardFocusNote: Int? {
+        if let last = model.lastEvent, model.pressedNotes.contains(last.midiNote) {
+            return last.midiNote
+        }
+        if let held = model.pressedNotes.max() {
+            return held
+        }
+        guard let index = activeCursorIndex, drill.notes.indices.contains(index) else {
+            return nil
+        }
+        let midis = drill.notes[index].note.midiNotes
+        guard let minNote = midis.min(), let maxNote = midis.max() else { return nil }
+        return (minNote + maxNote) / 2
+    }
 
-        return HStack(alignment: .center, spacing: 12) {
-            HStack(spacing: 8) {
+    private var noteDisplay: some View {
+        let palette = NotationPalette(colorScheme: colorScheme)
+        let wrongColor = practiceCursorColor(state: .wrong, palette: palette, colorScheme: colorScheme)
+        let doneColor = practiceCursorColor(state: .completed, palette: palette, colorScheme: colorScheme)
+
+        let activeIndex: Int? = {
+            if model.isPlaying { return model.playbackCursorIndex }
+            if model.practiceMode == .tempo, model.tempoPhase != .idle {
+                return model.tempoCursorNoteIndex
+            }
+            return model.cursorIndex
+        }()
+        let activeNote: DrillNote? = activeIndex.flatMap { index in
+            drill.notes.indices.contains(index) ? drill.notes[index] : nil
+        }
+
+        var caption = model.isPlaying ? "LISTENING" : "NEXT NOTE"
+        var name = "—"
+        var detail = ""
+        var color: Color = .primary
+
+        if case .wrong(_, let playedName, _, let expectedName) = model.feedback {
+            caption = "YOU PLAYED"
+            name = playedName
+            detail = "Expected \(expectedName)"
+            color = wrongColor
+        } else if let wrongMidi = model.wrongNotes.first {
+            caption = "YOU PLAYED"
+            name = Pitch.fromMIDI(wrongMidi).displayName
+            if let expected = activeNote {
+                detail = "Expected \(noteLabel(expected.note))"
+            }
+            color = wrongColor
+        } else if case .completed = model.feedback {
+            caption = "COMPLETE"
+            name = "✓"
+            detail = "Drill complete"
+            color = doneColor
+        } else if let note = activeNote {
+            if note.note.isRest {
+                caption = model.isPlaying ? "LISTENING" : "NEXT"
+                name = "Rest"
+                detail = note.note.value.displayName
+                color = .secondary
+            } else {
+                name = noteLabel(note.note)
+                if model.isPlaying {
+                    detail = note.note.value.displayName
+                } else if let pos = drill.playableNoteIndices.firstIndex(of: note.index) {
+                    detail = "\(note.note.value.displayName) · \(pos + 1) of \(model.playableCount)"
+                } else {
+                    detail = note.note.value.displayName
+                }
+            }
+        }
+
+        return VStack(spacing: 2) {
+            Text(caption)
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.8)
+                .foregroundStyle(.secondary)
+            Text(name)
+                .font(.system(size: 42, weight: .bold, design: .rounded))
+                .foregroundStyle(color)
+                .minimumScaleFactor(0.35)
+                .lineLimit(1)
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+        }
+        .frame(width: 190, height: 104)
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+        )
+    }
+
+    private func transportControls(width: CGFloat) -> some View {
+        let timedActive = model.tempoPhase.isActive
+        let originalBPM = drill.defaultBPM
+        let showsReset = originalBPM.map { abs($0.rounded() - model.tempoBPM) > 0.5 } ?? false
+
+        return VStack(spacing: 10) {
+            HStack(spacing: 10) {
                 Button {
                     model.togglePlayback()
                 } label: {
                     Label(
-                        model.isPlaying ? "Stop" : "Play",
+                        model.isPlaying ? "Stop" : "Listen",
                         systemImage: model.isPlaying ? "stop.fill" : "play.fill"
                     )
                 }
                 .buttonStyle(.borderedProminent)
-                .help("Play/Stop (Space) · listens at \(Int(model.tempoBPM)) BPM — change the speed in Tempo mode")
+                .controlSize(.small)
+                .disabled(timedActive)
+                .help("Listen / Stop (Space) at \(Int(model.tempoBPM)) BPM")
+
+                Button {
+                    model.startPractice()
+                } label: {
+                    Label("Practice", systemImage: "hand.tap")
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Wait-for-me practice: the cursor waits for each correct note")
+
+                Button {
+                    model.toggleTimedRun()
+                } label: {
+                    Label(
+                        timedActive ? "Stop run" : "Timed run",
+                        systemImage: timedActive ? "stop.fill" : "stopwatch"
+                    )
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .help("Play along at the chosen BPM with count-in and timing feedback")
 
                 if model.hasMultipleHands {
                     Toggle("Both hands", isOn: $model.playbackBothHands)
                         .toggleStyle(.checkbox)
                         .controlSize(.small)
                         .font(.caption)
-                        .help("Play both hands of this piece together; turn off to hear only the displayed hand")
+                        .disabled(timedActive)
+                        .help("Play both hands together when listening; turn off to hear only the active hand")
                 }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 4) {
+                    TextField("", value: $model.tempoBPM, format: .number.precision(.fractionLength(0)))
+                        .textFieldStyle(.roundedBorder)
+                        .multilineTextAlignment(.trailing)
+                        .font(.callout.weight(.semibold).monospacedDigit())
+                        .frame(width: 54)
+                        .disabled(timedActive)
+                        .help("Tempo in BPM (30–240)")
+                    Stepper("Tempo", value: $model.tempoBPM, in: 30...240, step: 1)
+                        .labelsHidden()
+                        .controlSize(.small)
+                        .disabled(timedActive)
+                        .help("Increase or decrease BPM")
+                    Text("BPM")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if let originalBPM {
+                        Button {
+                            model.resetTempoToOriginal()
+                        } label: {
+                            Image(systemName: "arrow.counterclockwise")
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(timedActive || !showsReset)
+                        .help("Reset to original tempo ♩ = \(Int(originalBPM.rounded()))")
+                    }
+                }
+            }
+            .frame(width: width)
+
+            if model.practiceMode == .step {
+                practiceStatusRow(width: width)
+            } else {
+                tempoStatusRow(width: width)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private func practiceStatusRow(width: CGFloat) -> some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Button {
+                    model.restart()
+                } label: {
+                    Label("Restart", systemImage: "arrow.counterclockwise")
+                }
+                .controlSize(.small)
 
                 Button {
                     model.playHint()
                 } label: {
                     Label("Hear it", systemImage: "speaker.wave.2.fill")
                 }
+                .controlSize(.small)
                 .disabled(model.completed || model.expectedMidiNote == nil || model.isPlaying)
-
-                Button {
-                    model.restart()
-                } label: {
-                    Label("Restart", systemImage: "arrow.counterclockwise")
-                }
             }
 
             Spacer()
 
-            VStack(spacing: 2) {
-                if let note, !note.note.isRest {
-                    HStack(spacing: 8) {
-                        Text(noteLabel(note.note))
-                            .font(.system(size: 20, weight: .bold, design: .rounded))
-                            .monospaced()
-                        Text("\(note.note.value.displayName) · \(position) of \(count)")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                feedbackLine
-            }
+            feedbackLine
 
             Spacer()
 
-            Text(model.completed ? "Space play · restart or pick another drill" : "Space play · ← → browse")
+            Text("Space listen · R reset · ← → browse")
                 .font(.caption)
                 .foregroundStyle(.tertiary)
         }
@@ -1551,75 +1803,25 @@ struct ContentView: View {
         }
     }
 
-    // MARK: - Tempo mode controls
-
-    private func tempoControls(width: CGFloat) -> some View {
+    private func tempoStatusRow(width: CGFloat) -> some View {
         let active = model.tempoPhase.isActive
-
-        return VStack(spacing: 10) {
-            HStack(spacing: 12) {
-                Button {
-                    if active {
-                        model.stopTempo()
-                    } else {
-                        model.startTempo()
-                    }
-                } label: {
-                    Label(
-                        active ? "Stop" : (model.tempoPhase == .finished ? "Play again" : "Start"),
-                        systemImage: active ? "stop.fill" : "play.fill"
-                    )
-                }
-                .buttonStyle(.borderedProminent)
-
-                Button {
-                    model.togglePlayback()
-                } label: {
-                    Label(
-                        model.isPlaying ? "Stop" : "Listen",
-                        systemImage: model.isPlaying ? "stop.fill" : "play.fill"
-                    )
-                }
-                .disabled(active)
-                .help("Listen (Space) · plays at \(Int(model.tempoBPM)) BPM")
-
-                if model.hasMultipleHands {
-                    Toggle("Both hands", isOn: $model.playbackBothHands)
-                        .toggleStyle(.checkbox)
-                        .controlSize(.small)
-                        .font(.caption)
-                        .disabled(active)
-                        .help("Play both hands of this piece together; turn off to hear only the displayed hand")
-                }
-
-                HStack(spacing: 6) {
-                    Text("\(Int(model.tempoBPM)) BPM")
-                        .font(.callout.weight(.semibold))
-                        .monospacedDigit()
-                        .frame(width: 64, alignment: .leading)
-                    Slider(value: $model.tempoBPM, in: 40...160, step: 1)
-                        .frame(width: 115)
-                }
-                .disabled(active)
-
-                Spacer()
-
-                HStack(spacing: 6) {
-                    Text("Latency trim \(signedMs(model.latencyTrimMs))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .monospacedDigit()
-                    Stepper("", value: $model.latencyTrimMs, in: -150...150, step: 5)
-                        .labelsHidden()
-                }
-                .disabled(active)
-            }
-            .frame(width: width)
-
+        return HStack(spacing: 12) {
             tempoStatusLine
-                .multilineTextAlignment(.center)
-                .frame(width: width)
+                .multilineTextAlignment(.leading)
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                Text("Latency trim \(signedMs(model.latencyTrimMs))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+                Stepper("", value: $model.latencyTrimMs, in: -150...150, step: 5)
+                    .labelsHidden()
+            }
+            .disabled(active)
         }
+        .frame(width: width)
         .padding(.top, 2)
     }
 
@@ -1632,7 +1834,7 @@ struct ContentView: View {
         } else {
             switch model.tempoPhase {
             case .idle:
-                Text("Start for a \(model.countInBeats)-beat count-in at \(Int(model.tempoBPM)) BPM · latency \(signedMs(model.effectiveLatency * 1000))")
+                Text("Press Timed run for a \(model.countInBeats)-beat count-in at \(Int(model.tempoBPM)) BPM · latency \(signedMs(model.effectiveLatency * 1000))")
                     .font(.callout.weight(.medium))
                     .foregroundStyle(.secondary)
             case .countIn:

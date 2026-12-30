@@ -1,18 +1,16 @@
 import AppKit
 import SwiftUI
-import PianomanCore
 
-/// Watches key-down/key-up for the computer-keyboard simulator, arrow keys for
-/// browsing, and Space for Play/Stop. Consumes only the keys it uses, so menu
-/// shortcuts and other controls keep working.
+/// Watches arrow keys for browsing, Space for Listen/Stop and R for resetting
+/// the practice pointer. Consumes only the keys it uses, so menu shortcuts and
+/// other controls keep working.
 struct KeyboardMonitor: NSViewRepresentable {
-    let onKeyDown: @MainActor (String) -> Void
-    let onKeyUp: @MainActor (String) -> Void
     let onArrow: @MainActor (Int) -> Void
     let onSpace: @MainActor () -> Void
+    let onReset: @MainActor () -> Void
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onKeyDown: onKeyDown, onKeyUp: onKeyUp, onArrow: onArrow, onSpace: onSpace)
+        Coordinator(onArrow: onArrow, onSpace: onSpace, onReset: onReset)
     }
 
     func makeNSView(context: Context) -> NSView {
@@ -24,10 +22,9 @@ struct KeyboardMonitor: NSViewRepresentable {
 
     func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.hostView = nsView
-        context.coordinator.onKeyDown = onKeyDown
-        context.coordinator.onKeyUp = onKeyUp
         context.coordinator.onArrow = onArrow
         context.coordinator.onSpace = onSpace
+        context.coordinator.onReset = onReset
     }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
@@ -36,23 +33,20 @@ struct KeyboardMonitor: NSViewRepresentable {
 
     @MainActor
     final class Coordinator {
-        var onKeyDown: @MainActor (String) -> Void
-        var onKeyUp: @MainActor (String) -> Void
         var onArrow: @MainActor (Int) -> Void
         var onSpace: @MainActor () -> Void
+        var onReset: @MainActor () -> Void
         weak var hostView: NSView?
         private var monitor: Any?
 
         init(
-            onKeyDown: @escaping @MainActor (String) -> Void,
-            onKeyUp: @escaping @MainActor (String) -> Void,
             onArrow: @escaping @MainActor (Int) -> Void,
-            onSpace: @escaping @MainActor () -> Void
+            onSpace: @escaping @MainActor () -> Void,
+            onReset: @escaping @MainActor () -> Void
         ) {
-            self.onKeyDown = onKeyDown
-            self.onKeyUp = onKeyUp
             self.onArrow = onArrow
             self.onSpace = onSpace
+            self.onReset = onReset
         }
 
         func install() {
@@ -67,12 +61,21 @@ struct KeyboardMonitor: NSViewRepresentable {
                 let modifiers = event.modifierFlags.intersection([.command, .control, .option])
                 guard modifiers.isEmpty else { return event }
 
-                // Space toggles Play/Stop.
+                // Space toggles Listen/Stop.
                 if event.keyCode == 49 {
                     if event.type == .keyDown, !event.isARepeat {
                         MainActor.assumeIsolated {
                             self?.onSpace()
                         }
+                    }
+                    return nil
+                }
+
+                // R resets the practice pointer to the first note.
+                if event.type == .keyDown, !event.isARepeat,
+                   event.charactersIgnoringModifiers?.lowercased() == "r" {
+                    MainActor.assumeIsolated {
+                        self?.onReset()
                     }
                     return nil
                 }
@@ -84,25 +87,6 @@ struct KeyboardMonitor: NSViewRepresentable {
                         MainActor.assumeIsolated {
                             self?.onArrow(delta)
                         }
-                    }
-                    return nil
-                }
-
-                // Letter keys simulate piano keys.
-                guard let key = event.charactersIgnoringModifiers?.lowercased(),
-                      KeyboardSimulator.midiNote(for: key) != nil else { return event }
-
-                if event.type == .keyDown {
-                    guard !event.isARepeat else { return nil }
-                    MainActor.assumeIsolated {
-                        self?.onKeyDown(key)
-                    }
-                    return nil
-                }
-
-                if event.type == .keyUp {
-                    MainActor.assumeIsolated {
-                        self?.onKeyUp(key)
                     }
                     return nil
                 }

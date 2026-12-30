@@ -15,21 +15,25 @@ available MIDI/MusicXML sources**.
 ## Implemented features (current build)
 
 ### Practice
-- **Step mode** — the cursor waits on the expected note or chord; correct input advances (last
-  event → completed state), wrong notes flash red on the sheet and on-screen keyboard with
-  `✗ Heard G4 — play C4`, and the cursor stays. Chords accept their notes together or broken in
-  any order (with a “still need …” prompt). **Hear it** plays the expected note/chord through the
-  app sampler and any connected MIDI destination. **Restart** resets; ← → browse manually.
-- **Tempo mode** — sample-accurate metronome with a one-measure count-in, adjustable 40–160 BPM,
+The top bar has only view/hand selectors; practice actions live in one always-visible transport
+bar with a BPM text field + stepper (30–240 BPM) and a reset-to-original-tempo button.
+- **Practice** (wait-for-me, former Step mode) — the cursor waits on the expected note or chord;
+  correct input advances (last event → completed state), wrong notes flash red on the sheet and
+  on-screen keyboard with `✗ Heard G4 — play C4`, and the cursor stays. Chords accept their notes
+  together or broken in any order (with a “still need …” prompt). **Hear it** plays the expected
+  note/chord through the app sampler and any connected MIDI destination. **Restart** resets; ← →
+  browse manually. Switching hands of the same piece preserves the adjusted BPM.
+- **Timed run** (former Tempo mode) — sample-accurate metronome with a one-measure count-in,
   ±220 ms pitch/timing tolerance, nearest pending target matching, automatic output-latency
   compensation plus a ±150 ms trim. Notes/chords turn green on hit / red on miss, extra notes flash
   red, and the summary reports hits/total, accuracy, average timing error, late/early tendency,
   missed and extra counts. Chords create one target per pitch and aggregate status per chord.
-- **Play / Listen** — the **Play** button (Step) / **Listen** button (Tempo) or **Space** plays the
-  current drill through the sampler and MIDI out at the Tempo-mode BPM. The cursor follows the
-  sounding note; judging pauses while listening; Stop releases notes; natural completion returns
-  Step mode to the first note. For imported two-hand pieces, a **Both hands** checkbox (off by
-  default) plays both hands together in sync; the cursor follows the selected hand.
+- **Listen** — the **Listen** button or **Space** plays the current drill through the sampler and
+  MIDI out at the chosen BPM. **R** (or **Restart**) resets the practice pointer to the first note
+  and stops playback/timed run. The cursor follows the sounding note; judging pauses while
+  listening; Stop releases notes; natural completion returns Practice to the first note. For
+  imported two-hand pieces, a **Both hands** checkbox (off by default) plays both hands together in
+  sync; the cursor follows the selected hand.
 - **Progress** — saved to `~/Library/Application Support/Pianoman/progress.json`:
   `stepCompleted`, best tempo accuracy/hits/total, `lastPracticed`. Sidebar rows show checks,
   progress counts and best tempo percentages; the drill header repeats them as chips.
@@ -45,13 +49,14 @@ available MIDI/MusicXML sources**.
 - **Continuous horizontal strip** — every sheet is one single line laid out left→right inside a
   horizontal `ScrollView`; the page does not scroll vertically. The strip auto-scrolls smoothly
   to keep the cursor note in view during stepping, metronome targets and playback.
-- **Staff | Grand | Lane** view toggle:
+- **Staff | Grand** view toggle (Grand is the default for two-hand pieces; the active-hand picker
+  sits directly below it):
   - **Staff** — one hand on a single staff.
   - **Grand** — imported two-hand pieces shown as a standard piano grand staff (brace, clefs/time
     signatures on both staves, shared/aligned barlines, 50 pt gap, measure numbers once per
     system, beat-aligned notes, shorter hand padded with whole-measure rests).
-  - **Lane** — a piano-roll note view (`NoteLaneLayout`): pitch rows, shaded black keys, C-row
-    labels, measure lines/numbers, duration-sized note bars, same cursor/tempo colours.
+  - **Lane** — piano-roll note view (`NoteLaneLayout`) remains available via the dev `--view lane`
+    flag but is hidden from the main view picker.
 - Rests are drawn as vector shapes because Apple Symbols lacks rest glyphs.
 
 ### Import and library
@@ -59,14 +64,22 @@ available MIDI/MusicXML sources**.
   `META-INF/container.xml` rootfile followed). Splits each part by `<staff>` into right (treble)
   and left (bass) hand drills; keeps the first `<voice>` per staff; merges `<chord>` tones into
   chord events (all pitches preserved); ties become rest gaps; grace notes ignored; rests fill
-  gaps; dotted values supported; `.mxl` supported; unsupported durations approximated.
+  gaps; dotted values supported; `.mxl` supported. `<duration>` is the timing truth and
+  `<type>`/`<dot>` the display preference, so triplets preserve exact beat positions via a
+  duration override instead of dropping notes; 32nd/64th notes supported; a shorter first
+  measure is kept as a pickup measure instead of being padded. Import diagnostics report omitted
+  notes, unexpanded repeats, and pickup length.
 - **MIDI** (`.mid`, `.midi`) — native SMF parser (formats 0/1, running status, variable-length
   deltas, tempo/time-signature/track-name meta, GM percussion ignored). Automatic hand split uses
   right/left name hints and mean pitch; a single stream falls back to a pitch split at C4. The
   sidebar **MIDI hands** picker (Auto / Split at C3 / C4 / C5) overrides this, persists, and
-  re-parses imported MIDI files. Quantizes to 0.25-beat grid; **leading silence is trimmed once
-  for the whole piece** so hands keep their relative timing; simultaneous notes become chord
-  events; durations snap to representable (dotted) values; sharps-only spelling.
+  re-parses imported MIDI files. The **MIDI grid** picker selects 1/8, 1/16 (default), 1/32, or
+  1/64 quantization (32nd/64th note values are rendered with the matching flags/rests); the
+  **MIDI pickup** picker chooses Auto / Off / 0.5–2 beats. **Leading silence is trimmed once for
+  the whole piece** so hands keep their relative timing; a detected pickup shortens measure 1
+  (narrow anacrusis bar) so later barlines stay on the downbeats. Simultaneous notes become chord
+  events; durations snap to representable (dotted) values; sharps-only spelling. The header shows
+  import diagnostics (tracks/PPQ, hand mapping, kept/total notes, pickup, grid, warnings).
   - Checked against a real 1,242-note Chopin Nocturne Op.9 No.2 MIDI: **1,236 notes preserved**
     (left hand 771/771; right hand 465/471 — the remaining 6 are same-pitch collisions inside one
     sixteenth slot). Compared with a Kunst der Fuge edition (771 identical left-hand notes, 527
@@ -82,13 +95,13 @@ available MIDI/MusicXML sources**.
 ### Input, MIDI and sound
 - **CoreMIDI input** — every connected source is opened via CoreMIDI; device hot-plug refresh;
   incremental running-status MIDI byte parser; per-source held-note tracking.
-- **MIDI output** — simulator keys, hints and playback are echoed to every connected destination
-  (so notes can sound through the Casio itself).
-- **Computer-keyboard simulator** — `A W S E D F T G Y H U J K` =
-  `C4 C♯4 D4 D♯4 E4 F4 F♯4 G4 G♯4 A4 A♯4 B4 C5`; on-screen one-octave keyboard shows computer
-  key labels, pressed keys and red wrong-note highlights.
-- **Keyboard shortcuts** — **Space** toggles Play/Stop (ignored while file picker/alerts have
-  focus), **← →** browse notes, letter keys play notes.
+- **MIDI output** — hints and playback are echoed to every connected destination (so notes can
+  sound through the piano itself).
+- **On-screen keyboard** — dynamic three-octave keyboard follows the expected/pressed note and
+  shows note names, pressed keys and red wrong-note highlights; a large next-note display sits
+  to its right. Computer-keyboard note input is no longer active.
+- **Keyboard shortcuts** — **Space** toggles Listen/Stop, **R** resets the practice pointer
+  (ignored while file picker/alerts have focus), **← →** browse notes, letter keys play notes.
 - **Sound** — `AVAudioEngine` + `AVAudioUnitSampler` using the macOS General MIDI DLS bank
   (`gs_instruments.dls`, program 0 piano); metronome clicks scheduled sample-accurately against
   host time with `AVAudioPlayerNode`; output latency fed back into Tempo mode.
@@ -120,6 +133,7 @@ available MIDI/MusicXML sources**.
 swift test                              # core model + layout tests (Swift Testing)
 swift run Pianoman                      # dev run
 ./scripts/bundle.sh && open build/Pianoman.app
+# (bundle.sh copies design/AppIcon.icns; source artwork: design/AppIcon-source.png)
 
 # render the sheet to a PNG without opening a window (dev aid)
 swift run Pianoman --snapshot /tmp/sheet.png [--width 900] [--drill 1] [--cursor 4]
@@ -138,9 +152,9 @@ open build/Pianoman.app --args --import "$PWD/chopin_nocturne_op9_n2.mid" --view
 Controls in the running app:
 
 ```
-Space            Play / Stop
+Space            Listen / Stop
+R                Reset practice pointer
 ← →              browse notes (prev/next)
-A W S E D F …    play notes on the simulator (C4–C5)
 ⌘I               Import Score…
 ```
 
@@ -453,8 +467,9 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
   A4 A♯4 B4 C5` (white keys `A S D F G H J K`). Held keys are shown on the on-screen keyboard.
 - Both sources feed the same `NoteInputEvent` stream; a note held by MIDI and the simulator is
   tracked per source so releasing one does not clear the other.
-- **Keyboard shortcuts:** `Space` toggles Play/Stop (the local key monitor ignores events from
-  file-picker/alert windows), `←`/`→` browse the cursor, and mapped letters play simulator notes.
+- **Keyboard shortcuts:** `Space` toggles Play/Stop, `R` resets the practice pointer (the local
+  key monitor ignores events from file-picker/alert windows), `←`/`→` browse the cursor, and
+  mapped letters play simulator notes.
 
 ### Judging
 
@@ -467,7 +482,7 @@ domain. Personal use is one thing; if anything is ever shared, stick to CC0/PD/C
 - **Sound:** `PianoSampler` uses `AVAudioEngine` + `AVAudioUnitSampler` with the system DLS bank;
   simulated keys and hints sound through the Mac, real Casio input relies on the piano's own
   sound, and any connected MIDI destination also receives hint notes.
-- **Play / Listen (implemented):** **Space** toggles Play/Stop in both Step and Tempo modes
+- **Play / Listen (implemented):** **Space** toggles Play/Stop in both Practice and Timed-run modes, and **R** resets the practice pointer
   (ignored while a file picker or alert has focus), and the **Play** button in Step mode (and
   **Listen** in Tempo mode) plays every note of the current drill — including imported MusicXML and MIDI files — through the
   sampler and any connected MIDI destination at the Tempo-mode BPM (40–160, default 72). The cursor

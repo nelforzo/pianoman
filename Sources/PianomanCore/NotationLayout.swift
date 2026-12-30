@@ -109,18 +109,83 @@ public struct NotationLayout: Sendable {
         return noteLayouts[index]
     }
 
+    /// Per-measure horizontal placement. Dense passages get local extra space
+    /// (minimum spacing between noteheads) instead of stretching the whole
+    /// measure; grand-staff layouts compute one shared mapping so both hands
+    /// still line up vertically at the same beat.
+    public struct MeasureSpacing: Sendable {
+        public let contentWidth: CGFloat
+        fileprivate let offsets: [Int: CGFloat]
+
+        fileprivate func offset(forCenterBeat beat: Double) -> CGFloat? {
+            offsets[Self.key(beat)]
+        }
+
+        fileprivate static func key(_ beat: Double) -> Int {
+            Int((beat * 1_000_000).rounded())
+        }
+    }
+
+    public static func measureSpacings(
+        for drills: [Drill],
+        measureCount: Int,
+        metrics: NotationMetrics = NotationMetrics()
+    ) -> [MeasureSpacing] {
+        let minCenterSpacing: CGFloat = 14
+        guard measureCount > 0 else { return [] }
+        return (0..<measureCount).map { measureIndex in
+            var beatByKey: [Int: Double] = [:]
+            var measureBeats = 0.25
+            for drill in drills {
+                if measureIndex < drill.measureCount {
+                    measureBeats = max(measureBeats, drill.measureDuration(at: measureIndex))
+                } else {
+                    measureBeats = max(measureBeats, drill.timeSignature.beatsPerMeasure)
+                }
+                guard measureIndex < drill.notesByMeasure.count else { continue }
+                for event in drill.notesByMeasure[measureIndex] {
+                    let center = event.beatInMeasure + event.note.beats / 2
+                    beatByKey[MeasureSpacing.key(center)] = center
+                }
+            }
+
+            let sortedBeats = beatByKey.values.sorted()
+            var offsets: [Int: CGFloat] = [:]
+            var previousX: CGFloat = 0
+            var hasPrevious = false
+            var maxX: CGFloat = 0
+            for beat in sortedBeats {
+                var x = CGFloat(beat) * metrics.beatWidth
+                if hasPrevious {
+                    x = max(x, previousX + minCenterSpacing)
+                }
+                offsets[MeasureSpacing.key(beat)] = x
+                previousX = x
+                hasPrevious = true
+                maxX = max(maxX, x)
+            }
+            let baseContent = CGFloat(measureBeats) * metrics.beatWidth
+            // Leave a little room after the final notehead/flag.
+            let contentWidth = max(baseContent, maxX + 10)
+            return MeasureSpacing(contentWidth: contentWidth, offsets: offsets)
+        }
+    }
+
     /// Width needed to lay every measure out on one continuous horizontal line.
     public static func singleLineWidth(
         for drill: Drill,
         metrics: NotationMetrics = NotationMetrics()
     ) -> CGFloat {
         let measures = max(drill.measureCount, 1)
-        let beats = max(drill.timeSignature.beatsPerMeasure, 0.25)
+        let spacings = measureSpacings(for: [drill], measureCount: measures, metrics: metrics)
+        let measureWidth: CGFloat = spacings.reduce(0) { total, spacing in
+            total + metrics.measureLeadingPadding + spacing.contentWidth + metrics.measureTrailingPadding
+        }
         return metrics.leadingMargin + metrics.trailingMargin
             + metrics.clefWidth
             + metrics.keySignatureWidth(fifths: drill.keySignatureFifths)
             + metrics.timeSignatureWidth(for: drill.timeSignature)
-            + CGFloat(measures) * metrics.measureWidth(beats: beats) + 1
+            + measureWidth + 1
     }
 
     /// Alteration implied by the key signature for a given letter.
@@ -136,7 +201,12 @@ public struct NotationLayout: Sendable {
         return 0
     }
 
-    public init(drill: Drill, pageWidth: CGFloat, metrics: NotationMetrics = NotationMetrics()) {
+    public init(
+        drill: Drill,
+        pageWidth: CGFloat,
+        metrics: NotationMetrics = NotationMetrics(),
+        measureSpacings: [MeasureSpacing]? = nil
+    ) {
         self.drill = drill
         var adjustedMetrics = metrics
         let bottomLineIndex = drill.clef.bottomLineDiatonicIndex
@@ -172,17 +242,38 @@ public struct NotationLayout: Sendable {
         )
         self.pageWidth = width
 
-        let beatsPerMeasure = drill.timeSignature.beatsPerMeasure
-        let measureWidth = adjustedMetrics.measureWidth(beats: beatsPerMeasure)
+        let measureCount = max(drill.measureCount, 1)
+        let measureBeats: [Double] = (0..<measureCount).map {
+            max(drill.measureDuration(at: $0), 0.25)
+        }
+        let resolvedSpacings: [MeasureSpacing]
+        if let measureSpacings, measureSpacings.count >= measureCount {
+            resolvedSpacings = Array(measureSpacings.prefix(measureCount))
+        } else {
+            resolvedSpacings = Self.measureSpacings(for: [drill], measureCount: measureCount, metrics: adjustedMetrics)
+        }
+        let measureWidths: [CGFloat] = resolvedSpacings.map { spacing in
+            adjustedMetrics.measureLeadingPadding
+                + spacing.contentWidth
+                + adjustedMetrics.measureTrailingPadding
+        }
         let measuresAreaWidth = width - adjustedMetrics.leadingMargin - adjustedMetrics.trailingMargin
             - adjustedMetrics.clefWidth - keySigWidth - timeSigWidth
-        let measuresPerSystem = max(1, Int(floor((measuresAreaWidth + 0.001) / measureWidth)))
 
-        // Greedy line breaking.
+        // Greedy line breaking using the actual (possibly pickup) measure widths.
         var systemMeasureRanges: [Range<Int>] = []
         var start = 0
         while start < drill.measureCount {
-            let end = min(start + measuresPerSystem, drill.measureCount)
+            var end = start
+            var usedWidth: CGFloat = 0
+            while end < drill.measureCount {
+                let nextWidth = measureWidths[end]
+                if end > start && usedWidth + nextWidth > measuresAreaWidth + 0.001 {
+                    break
+                }
+                usedWidth += nextWidth
+                end += 1
+            }
             systemMeasureRanges.append(start..<end)
             start = end
         }
@@ -202,15 +293,19 @@ public struct NotationLayout: Sendable {
 
             for measureIndex in range {
                 let measureX = cursorX
-                let contentWidth = metrics.measureContentWidth(beats: beatsPerMeasure)
-                let contentStartX = measureX + metrics.measureLeadingPadding
+                let measureWidth = measureWidths[measureIndex]
+                let spacing = resolvedSpacings[measureIndex]
+                let contentWidth = spacing.contentWidth
+                let contentStartX = measureX + adjustedMetrics.measureLeadingPadding
                 var builtNotes: [NoteLayout] = []
                 var seenAccidentals: Set<String> = []
 
                 for drillNote in drill.notesByMeasure[measureIndex] {
                     let beats = drillNote.note.beats
                     let centerBeat = drillNote.beatInMeasure + beats / 2
-                    let centerX = contentStartX + CGFloat(centerBeat) * metrics.beatWidth
+                    let offsetX = spacing.offset(forCenterBeat: centerBeat)
+                        ?? CGFloat(centerBeat) * adjustedMetrics.beatWidth
+                    let centerX = contentStartX + offsetX
 
                     var heads: [NoteHead] = []
                     var deltas: [Int] = []

@@ -1,25 +1,41 @@
 import SwiftUI
 import PianomanCore
 
-/// Small on-screen keyboard (C4…C5) showing pressed notes and the computer
-/// keys that map to each note.
+/// Dynamic on-screen keyboard showing roughly three octaves around the
+/// current/expected note (or a key being pressed), with note names.
 struct PianoKeyboardView: View {
     let pressedNotes: Set<Int>
     var wrongNotes: Set<Int> = []
+    /// MIDI note to keep in view; when nil, defaults to C3–C6.
+    var focusNote: Int? = nil
     let width: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
 
     private let height: CGFloat = 104
+    private let windowSemitones = 36 // three octaves
+
+    private var noteRange: ClosedRange<Int> {
+        let lowestPianoNote = 21 // A0
+        let highestPianoNote = 108 // C8
+        guard let focusNote else {
+            return 48...84 // C3–C6
+        }
+        let clampedFocus = min(max(focusNote, lowestPianoNote), highestPianoNote)
+        let octave = Int(floor(Double(clampedFocus) / 12.0))
+        var low = octave * 12 - 12
+        low = max(lowestPianoNote, min(low, highestPianoNote - windowSemitones))
+        return low...(low + windowSemitones)
+    }
 
     private var whiteNotes: [Int] {
-        Array(KeyboardSimulator.lowestNote...KeyboardSimulator.highestNote).filter { note in
+        Array(noteRange).filter { note in
             [0, 2, 4, 5, 7, 9, 11].contains(((note % 12) + 12) % 12)
         }
     }
 
     private var blackNotes: [Int] {
-        Array(KeyboardSimulator.lowestNote...KeyboardSimulator.highestNote).filter { note in
+        Array(noteRange).filter { note in
             [1, 3, 6, 8, 10].contains(((note % 12) + 12) % 12)
         }
     }
@@ -58,13 +74,16 @@ struct PianoKeyboardView: View {
                 context.fill(path, with: .color(fill))
                 context.stroke(path, with: .color(keyStroke), lineWidth: 1)
 
-                if let label = KeyboardSimulator.keyLabel(for: note) {
-                    let centerX = rect.midX
+                let centerX = rect.midX
+                let isC = note % 12 == 0
+                let showLabel = whiteWidth >= 16 || isC
+                if showLabel {
+                    let fontSize = max(7, min(10, whiteWidth * 0.40))
                     context.draw(
-                        Text(verbatim: label)
-                            .font(.system(size: 12, weight: .semibold, design: .rounded))
+                        Text(verbatim: Pitch.fromMIDI(note).displayName)
+                            .font(.system(size: fontSize, weight: .semibold, design: .rounded))
                             .foregroundStyle((pressed || wrong) ? Color.white : Color.black.opacity(0.5)),
-                        at: CGPoint(x: centerX, y: size.height - 14),
+                        at: CGPoint(x: centerX, y: size.height - 13),
                         anchor: .center
                     )
                 }
@@ -90,15 +109,7 @@ struct PianoKeyboardView: View {
                 let path = Path(roundedRect: rect, cornerRadius: 3)
                 context.fill(path, with: .color(fill))
 
-                if let label = KeyboardSimulator.keyLabel(for: note) {
-                    context.draw(
-                        Text(verbatim: label)
-                            .font(.system(size: 10, weight: .semibold, design: .rounded))
-                            .foregroundStyle(Color.white.opacity(0.7)),
-                        at: CGPoint(x: centerX, y: blackHeight - 14),
-                        anchor: .center
-                    )
-                }
+
             }
 
         }

@@ -406,16 +406,20 @@ enum NotationRenderer {
                 control: CGPoint(x: x + 4.5, y: center.y - m.lineSpacing * 0.85)
             )
             context.stroke(hook, with: .color(ink), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-        case .sixteenth:
+        case .sixteenth, .thirtySecond, .sixtyFourth:
+            let flags = value == .sixteenth ? 2 : (value == .thirtySecond ? 3 : 4)
             var stroke = Path()
             stroke.move(to: CGPoint(x: x + 1, y: center.y - m.lineSpacing * 0.95))
             stroke.addLine(to: CGPoint(x: x - 2.5, y: center.y + m.lineSpacing * 0.75))
             context.stroke(stroke, with: .color(ink), style: StrokeStyle(lineWidth: 2.0, lineCap: .round))
-            for dy in [CGFloat(-0.35), 0.05] {
-                let dot = CGRect(x: x - 4.5, y: center.y + m.lineSpacing * dy, width: 3.6, height: 3.6)
+            let dotSpacing = m.lineSpacing * 0.4
+            for index in 0..<flags {
+                let dy = -0.35 + CGFloat(index) * (dotSpacing / m.lineSpacing)
+                let dot = CGRect(x: x - 4.5, y: center.y + m.lineSpacing * dy, width: 3.2, height: 3.2)
                 context.fill(Path(ellipseIn: dot), with: .color(ink))
             }
-            for dy in [CGFloat(-0.95), -0.55] {
+            for index in 0..<flags {
+                let dy = -0.95 + CGFloat(index) * (dotSpacing / m.lineSpacing)
                 var hook = Path()
                 hook.move(to: CGPoint(x: x + 1, y: center.y + m.lineSpacing * dy))
                 hook.addQuadCurve(
@@ -534,7 +538,7 @@ enum NotationRenderer {
 
             if note.value.hasFlag {
                 let direction: CGFloat = noteLayout.stemDirection == .up ? 1 : -1
-                let flagCount = note.value == .sixteenth ? 2 : 1
+                let flagCount = note.value.flagCount
                 for flagIndex in 0..<flagCount {
                     let tip = CGPoint(x: stemX, y: stemEnd + CGFloat(flagIndex) * 7 * direction)
                     var flag = Path()

@@ -67,6 +67,8 @@ public enum MusicXMLImporter {
         let onset: Double
         let value: NoteValue
         let dots: Int
+        /// Exact duration when it differs from the notated value (tuplets).
+        let durationBeats: Double?
         let pitches: [Pitch]
         let order: Int
     }
@@ -114,7 +116,8 @@ public enum MusicXMLImporter {
                     partName: partName,
                     baseTitle: baseTitle,
                     idPrefix: idPrefix,
-                    multipleParts: multipleParts
+                    multipleParts: multipleParts,
+                    partCount: parts.count
                 )
             )
         }
@@ -129,7 +132,8 @@ public enum MusicXMLImporter {
         partName: String,
         baseTitle: String,
         idPrefix: String,
-        multipleParts: Bool
+        multipleParts: Bool,
+        partCount: Int
     ) throws -> [Drill] {
         var divisions: Double = 1
         var timeSignature = TimeSignature.common
@@ -138,9 +142,13 @@ public enum MusicXMLImporter {
         var clefs: [Int: Clef] = [:]
         var primaryVoice: [Int: String] = [:]
         var staffMeasures: [Int: [[ScoreNote]]] = [:]
+        var pickupBeats: Double = 0
+        var sourcePitchNotes = 0
+        var repeatCount = 0
 
-        for measure in children(part, "measure") {
+        for (measureIndex, measure) in children(part, "measure").enumerated() {
             var cursor: Double = 0 // in divisions
+            var cursorMax: Double = 0
             var rawByStaff: [Int: [RawNote]] = [:]
             var order = 0
 
@@ -176,6 +184,12 @@ public enum MusicXMLImporter {
                 case "forward":
                     if let text = child(element, "duration")?.trimmedText, let value = Double(text) {
                         cursor += value
+                        cursorMax = max(cursorMax, cursor)
+                    }
+
+                case "barline":
+                    if child(element, "repeat") != nil {
+                        repeatCount += 1
                     }
 
                 case "note":
@@ -190,6 +204,10 @@ public enum MusicXMLImporter {
                     let durationDivisions = Double(durationText) ?? 0
                     var beats = divisions > 0 ? durationDivisions / divisions : 0
 
+                    // `<duration>` is the timing truth. `<type>`/`<dot>` are the
+                    // notation preference; if they disagree (e.g. a triplet
+                    // eighth), keep the exact duration as an override so no
+                    // following notes are treated as overlapping and dropped.
                     var resolvedValue: NoteValue?
                     if let typeName, let typed = noteValue(fromXMLType: typeName) {
                         resolvedValue = typed
@@ -197,7 +215,6 @@ public enum MusicXMLImporter {
                         resolvedValue = match.value
                         dots = match.dots
                     } else if beats > 0 {
-                        // Approximate unsupported durations (e.g. triplets).
                         resolvedValue = NoteValue.allCases.min {
                             abs($0.beats - beats) < abs($1.beats - beats)
                         } ?? .quarter
@@ -207,6 +224,8 @@ public enum MusicXMLImporter {
                     if beats <= 0 {
                         beats = ScoreNote(pitch: nil, value: value, dots: dots).beats
                     }
+                    let nominalBeats = ScoreNote(pitch: nil, value: value, dots: dots).beats
+                    let durationBeats: Double? = abs(beats - nominalBeats) > 1e-6 ? beats : nil
 
                     let staff = Int(child(element, "staff")?.trimmedText ?? "1") ?? 1
                     let voice = child(element, "voice")?.trimmedText ?? "1"
@@ -231,6 +250,7 @@ public enum MusicXMLImporter {
                         }
                         pitch = Pitch(letter, octave, alter: alter)
                     }
+                    if pitch != nil { sourcePitchNotes += 1 }
 
                     // Chord notes share the onset of the preceding note.
                     if isChord {
@@ -240,6 +260,7 @@ public enum MusicXMLImporter {
                                 onset: last.onset,
                                 value: last.value,
                                 dots: last.dots,
+                                durationBeats: last.durationBeats,
                                 pitches: last.pitches + [pitch],
                                 order: last.order
                             )
@@ -250,6 +271,7 @@ public enum MusicXMLImporter {
 
                     let onset = cursor / max(divisions, 1)
                     cursor += beats * divisions
+                    cursorMax = max(cursorMax, cursor)
                     guard isPrimaryVoice else { continue }
                     if !isRest && pitch == nil { continue }
 
@@ -266,6 +288,7 @@ public enum MusicXMLImporter {
                             onset: onset,
                             value: value,
                             dots: dots,
+                            durationBeats: durationBeats,
                             pitches: pitch.map { [$0] } ?? [],
                             order: order
                         )
@@ -277,7 +300,19 @@ public enum MusicXMLImporter {
                 }
             }
 
-            let beatsPerMeasure = timeSignature.beatsPerMeasure
+            // A shorter first measure is an anacrusis/pickup. Keep its real
+            // length instead of padding it to a full measure (which would shift
+            // every following barline).
+            if measureIndex == 0 {
+                let measuredBeats = cursorMax / max(divisions, 1)
+                let fullBeats = timeSignature.beatsPerMeasure
+                if measuredBeats > 1e-6 && measuredBeats < fullBeats - 1e-6 {
+                    pickupBeats = measuredBeats
+                }
+            }
+            let beatsPerMeasure = (measureIndex == 0 && pickupBeats > 0)
+                ? pickupBeats
+                : timeSignature.beatsPerMeasure
             for staff in 1...max(stavesCount, 1) {
                 let notes = buildMeasureNotes(
                     rawByStaff[staff] ?? [],
@@ -332,11 +367,42 @@ public enum MusicXMLImporter {
                     timeSignature: timeSignature,
                     measures: measures,
                     pieceID: pieceID,
-                    hand: hand
+                    hand: hand,
+                    pickupBeats: pickupBeats
                 )
             )
         }
-        return drills
+
+        guard !drills.isEmpty else { return drills }
+
+        let outputPitchNotes = drills.reduce(0) { total, drill in
+            total + drill.notes.reduce(0) { sum, note in
+                sum + (note.note.isRest ? 0 : note.note.pitches.count)
+            }
+        }
+        let droppedNotes = max(0, sourcePitchNotes - outputPitchNotes)
+        var warnings: [String] = []
+        if droppedNotes > 0 {
+            warnings.append("\(droppedNotes) source note\(droppedNotes == 1 ? "" : "s") omitted (voices/ties/overlaps)")
+        }
+        if repeatCount > 0 {
+            warnings.append("\(repeatCount) repeat sign\(repeatCount == 1 ? "" : "s") not expanded")
+        }
+        let partWord = partCount == 1 ? "part" : "\(partCount) parts"
+        let staffWord = stavesCount == 1 ? "1 staff" : "\(stavesCount) staves"
+        let diagnostics = ImportDiagnostics(
+            source: .musicXML,
+            format: "score-partwise · \(partWord) · \(staffWord)",
+            handMapping: nil,
+            inputNotes: sourcePitchNotes,
+            outputNotes: outputPitchNotes,
+            droppedNotes: droppedNotes,
+            pickupBeats: pickupBeats,
+            gridBeats: nil,
+            measureCount: drills.first?.measureCount ?? 0,
+            warnings: warnings
+        )
+        return drills.map { $0.withDiagnostics(diagnostics) }
     }
 
     private static func noteValue(fromXMLType type: String) -> NoteValue? {
@@ -346,7 +412,8 @@ public enum MusicXMLImporter {
         case "quarter": .quarter
         case "eighth": .eighth
         case "16th", "sixteenth": .sixteenth
-        case "32nd", "64th": .sixteenth
+        case "32nd", "thirty-second": .thirtySecond
+        case "64th", "sixty-fourth": .sixtyFourth
         default: nil
         }
     }
@@ -367,7 +434,12 @@ public enum MusicXMLImporter {
             } else if raw.onset < current - 1e-6 {
                 continue // overlapping note (e.g. a second voice) — ignore
             }
-            let note = ScoreNote(pitches: raw.pitches, value: raw.value, dots: raw.dots)
+            let note = ScoreNote(
+                pitches: raw.pitches,
+                value: raw.value,
+                dots: raw.dots,
+                durationBeats: raw.durationBeats
+            )
             notes.append(note)
             current = raw.onset + note.beats
         }

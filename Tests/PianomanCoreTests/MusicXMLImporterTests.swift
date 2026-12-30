@@ -287,3 +287,117 @@ private let simpleTuneXML = """
     #expect(drills[0].title == "Test Tune")
     #expect(drills[0].notes.count == 4)
 }
+
+@Test func importsTripletsUsingDurationAsTimingTruth() throws {
+    let xml = """
+    <score-partwise version="3.1">
+      <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes>
+            <divisions>3</divisions>
+            <time><beats>4</beats><beat-type>4</beat-type></time>
+            <clef><sign>G</sign><line>2</line></clef>
+          </attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+          <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+          <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>eighth</type><time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes></time-modification></note>
+          <note><pitch><step>F</step><octave>4</octave></pitch><duration>3</duration><voice>1</voice><type>quarter</type></note>
+          <note><pitch><step>G</step><octave>4</octave></pitch><duration>3</duration><voice>1</voice><type>quarter</type></note>
+          <note><pitch><step>A</step><octave>4</octave></pitch><duration>3</duration><voice>1</voice><type>quarter</type></note>
+        </measure>
+      </part>
+    </score-partwise>
+    """
+    let drills = try MusicXMLImporter.importData(Data(xml.utf8), fileName: "triplets")
+    #expect(drills.count == 1)
+    let drill = drills[0]
+    let attacks = drill.notes.filter { !$0.note.isRest }
+    #expect(attacks.compactMap { $0.note.pitch?.midi } == [60, 62, 64, 65, 67, 69])
+    // Triplet eighths display as eighths but sound for exactly 1/3 beat.
+    #expect(attacks.prefix(3).allSatisfy { $0.note.value == .eighth })
+    #expect(attacks.prefix(3).allSatisfy { abs($0.note.beats - 1.0 / 3.0) < 1e-9 })
+    #expect(attacks.map(\.beatInMeasure)[0] == 0)
+    #expect(abs(attacks.map(\.beatInMeasure)[1] - 1.0 / 3.0) < 1e-9)
+    #expect(abs(attacks.map(\.beatInMeasure)[2] - 2.0 / 3.0) < 1e-9)
+    #expect(attacks.map(\.beatInMeasure)[3] == 1)
+    #expect(abs(drill.notesByMeasure[0].reduce(0.0) { $0 + $1.note.beats } - 4.0) < 1e-9)
+    #expect(drill.importDiagnostics?.droppedNotes == 0)
+}
+
+@Test func importsThirtySecondNotesWithoutDropping() throws {
+    let xml = """
+    <score-partwise version="3.1">
+      <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1">
+          <attributes>
+            <divisions>8</divisions>
+            <time><beats>4</beats><beat-type>4</beat-type></time>
+            <clef><sign>G</sign><line>2</line></clef>
+          </attributes>
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>32nd</type></note>
+          <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>32nd</type></note>
+          <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>32nd</type></note>
+          <note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>32nd</type></note>
+          <note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>32nd</type></note>
+          <note><pitch><step>A</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>32nd</type></note>
+          <note><pitch><step>B</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>32nd</type></note>
+          <note><pitch><step>C</step><octave>5</octave></pitch><duration>1</duration><voice>1</voice><type>32nd</type></note>
+          <note><pitch><step>D</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice><type>quarter</type></note>
+          <note><pitch><step>E</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice><type>quarter</type></note>
+          <note><pitch><step>F</step><octave>5</octave></pitch><duration>8</duration><voice>1</voice><type>quarter</type></note>
+        </measure>
+      </part>
+    </score-partwise>
+    """
+    let drills = try MusicXMLImporter.importData(Data(xml.utf8), fileName: "thirty-seconds")
+    #expect(drills.count == 1)
+    let drill = drills[0]
+    let attacks = drill.notes.filter { !$0.note.isRest }
+    #expect(attacks.count == 11)
+    #expect(attacks.prefix(8).allSatisfy { $0.note.value == .thirtySecond })
+    #expect(attacks.prefix(8).allSatisfy { abs($0.note.beats - 0.125) < 1e-9 })
+    #expect(attacks.map(\.beatInMeasure)[7] == 0.875)
+    #expect(attacks.map(\.beatInMeasure)[8] == 1.0)
+    #expect(abs(drill.notesByMeasure[0].reduce(0.0) { $0 + $1.note.beats } - 4.0) < 1e-9)
+    #expect(drill.importDiagnostics?.droppedNotes == 0)
+}
+
+@Test func importsPickupMeasureWithoutPaddingAndAlignsNextBarline() throws {
+    let xml = """
+    <score-partwise version="3.1">
+      <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+      <part id="P1">
+        <measure number="1" implicit="yes">
+          <attributes>
+            <divisions>1</divisions>
+            <time><beats>4</beats><beat-type>4</beat-type></time>
+            <clef><sign>G</sign><line>2</line></clef>
+          </attributes>
+          <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+        </measure>
+        <measure number="2">
+          <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+          <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+          <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+          <note><pitch><step>F</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice><type>quarter</type></note>
+        </measure>
+      </part>
+    </score-partwise>
+    """
+    let drills = try MusicXMLImporter.importData(Data(xml.utf8), fileName: "pickup-xml")
+    let drill = drills[0]
+    #expect(drill.pickupBeats == 1)
+    #expect(drill.measureCount == 2)
+    #expect(drill.measureStartBeat(1) == 1)
+    #expect(drill.totalBeats == 5)
+    // Pickup measure is not padded with rests.
+    #expect(drill.notesByMeasure[0].count == 1)
+    #expect(drill.notesByMeasure[0][0].note.pitch?.midi == 64)
+    #expect(drill.notesByMeasure[1].count == 4)
+    #expect(drill.notesByMeasure[1][0].note.pitch?.midi == 60)
+    #expect(drill.notesByMeasure[1][0].beatInMeasure == 0)
+    #expect(drill.notesByMeasure[1][0].globalBeat == 1)
+    #expect(drill.importDiagnostics?.pickupBeats == 1)
+}
