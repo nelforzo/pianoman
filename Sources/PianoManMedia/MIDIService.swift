@@ -5,10 +5,39 @@ import PianoManCore
 public struct MIDIDevice: Identifiable, Hashable, Sendable {
     public let id: Int32
     public let name: String
+    public let manufacturer: String?
+    public let model: String?
 
-    public init(id: Int32, name: String) {
+    public init(
+        id: Int32,
+        name: String,
+        manufacturer: String? = nil,
+        model: String? = nil
+    ) {
         self.id = id
         self.name = name
+        self.manufacturer = manufacturer
+        self.model = model
+    }
+
+    public var instrument: PianoInstrument {
+        PianoInstrument(
+            uniqueID: Int(id),
+            displayName: name,
+            manufacturer: manufacturer,
+            model: model
+        )
+    }
+}
+
+/// Per-source state so each connected device keeps its own MIDI running-status
+/// parser and can be attributed to the right piano in practice statistics.
+private final class MIDISourceContext {
+    let instrument: PianoInstrument
+    var parser = MIDIByteParser()
+
+    init(instrument: PianoInstrument) {
+        self.instrument = instrument
     }
 }
 
@@ -26,6 +55,7 @@ public final class MIDIService: @unchecked Sendable {
     private var inputPort = MIDIPortRef()
     private var outputPort = MIDIPortRef()
     private var connectedSources: Set<MIDIEndpointRef> = []
+    private var sourceContexts: [MIDIEndpointRef: Unmanaged<MIDISourceContext>] = [:]
     private var destinationEndpoints: [MIDIEndpointRef] = []
     private var running = false
 
@@ -82,6 +112,8 @@ public final class MIDIService: @unchecked Sendable {
         lock.lock()
         let active = running
         running = false
+        let contexts = Array(sourceContexts.values)
+        sourceContexts.removeAll()
         lock.unlock()
         guard active else { return }
 
@@ -96,6 +128,9 @@ public final class MIDIService: @unchecked Sendable {
         if client != 0 {
             MIDIClientDispose(client)
             client = 0
+        }
+        for context in contexts {
+            context.release()
         }
 
         lock.lock()
@@ -121,23 +156,42 @@ public final class MIDIService: @unchecked Sendable {
             let endpoint = MIDIGetSource(index)
             guard endpoint != 0 else { continue }
             presentSources.insert(endpoint)
-            sources.append(deviceInfo(for: endpoint))
+            let device = deviceInfo(for: endpoint)
+            sources.append(device)
 
             lock.lock()
             let alreadyConnected = connectedSources.contains(endpoint)
             lock.unlock()
             guard !alreadyConnected else { continue }
 
-            if MIDIPortConnectSource(input, endpoint, nil) == noErr {
+            let context = MIDISourceContext(instrument: device.instrument)
+            let retained = Unmanaged.passRetained(context)
+            if MIDIPortConnectSource(input, endpoint, retained.toOpaque()) == noErr {
                 lock.lock()
                 connectedSources.insert(endpoint)
+                sourceContexts[endpoint] = retained
                 lock.unlock()
+            } else {
+                retained.release()
             }
         }
 
         lock.lock()
+        let removedEndpoints = sourceContexts.keys.filter { !presentSources.contains($0) }
+        var removedContexts: [Unmanaged<MIDISourceContext>] = []
+        for endpoint in removedEndpoints {
+            if let context = sourceContexts.removeValue(forKey: endpoint) {
+                removedContexts.append(context)
+            }
+        }
         connectedSources.formIntersection(presentSources)
         lock.unlock()
+        for endpoint in removedEndpoints {
+            MIDIPortDisconnectSource(input, endpoint)
+        }
+        for context in removedContexts {
+            context.release()
+        }
 
         // Output destinations
         var destinations: [MIDIDevice] = []
@@ -192,25 +246,44 @@ public final class MIDIService: @unchecked Sendable {
         }
     }
 
+    private func stringProperty(_ endpoint: MIDIEndpointRef, _ property: CFString) -> String? {
+        var valueRef: Unmanaged<CFString>?
+        guard MIDIObjectGetStringProperty(endpoint, property, &valueRef) == noErr,
+              let valueRef else { return nil }
+        let raw = valueRef.takeRetainedValue() as String
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
     private func deviceInfo(for endpoint: MIDIEndpointRef) -> MIDIDevice {
-        var name = "MIDI Device"
-        var nameRef: Unmanaged<CFString>?
-        if MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &nameRef) == noErr,
-           let nameRef {
-            name = nameRef.takeRetainedValue() as String
-        }
+        let name = stringProperty(endpoint, kMIDIPropertyDisplayName)
+            ?? stringProperty(endpoint, kMIDIPropertyName)
+            ?? "MIDI Device"
+        let manufacturer = stringProperty(endpoint, kMIDIPropertyManufacturer)
+        let model = stringProperty(endpoint, kMIDIPropertyModel)
 
         var uniqueID: Int32 = 0
         if MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &uniqueID) != noErr {
             uniqueID = Int32(bitPattern: endpoint)
         }
-        return MIDIDevice(id: uniqueID, name: name)
+        return MIDIDevice(
+            id: uniqueID,
+            name: name,
+            manufacturer: manufacturer,
+            model: model
+        )
     }
 
-    fileprivate func handleBytes(_ bytes: [UInt8]) {
+    fileprivate func handleBytes(_ bytes: [UInt8], context: MIDISourceContext?) {
         lock.lock()
-        let messages = parser.feed(bytes)
+        let messages: [MIDINoteMessage]
+        if let context {
+            messages = context.parser.feed(bytes)
+        } else {
+            messages = parser.feed(bytes)
+        }
         let handler = eventHandler
+        let instrument = context?.instrument
         lock.unlock()
         guard let handler, !messages.isEmpty else { return }
 
@@ -224,7 +297,8 @@ public final class MIDIService: @unchecked Sendable {
                     velocity: message.velocity,
                     channel: message.channel,
                     source: .midi,
-                    timestamp: now
+                    timestamp: now,
+                    instrument: instrument
                 )
             )
         }
@@ -257,7 +331,12 @@ private func midiReadProc(
             let bytes = withUnsafeBytes(of: packet.pointee.data) { raw in
                 Array(raw.prefix(length))
             }
-            service.handleBytes(bytes)
+            if let srcConnRefCon {
+                let context = Unmanaged<MIDISourceContext>.fromOpaque(srcConnRefCon).takeUnretainedValue()
+                service.handleBytes(bytes, context: context)
+            } else {
+                service.handleBytes(bytes, context: nil)
+            }
             packet = UnsafePointer(MIDIPacketNext(packet))
         }
     }

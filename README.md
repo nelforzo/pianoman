@@ -37,6 +37,14 @@ bar with a BPM text field + stepper (30–240 BPM) and a reset-to-original-tempo
 - **Progress** — saved to `~/Library/Application Support/Piano Man/progress.json`:
   `stepCompleted`, best tempo accuracy/hits/total, `lastPracticed`. Sidebar rows show checks,
   progress counts and best tempo percentages; the drill header repeats them as chips.
+- **Practice-time tracking & statistics** — real MIDI note input is grouped into practice sessions
+  (90 s idle timeout) and saved to `~/Library/Application Support/Piano Man/stats.json` every ~15 s.
+  Each session records start/end, active seconds, notes played, and the source instrument
+  (`kMIDIPropertyUniqueID`, manufacturer/model/display name from CoreMIDI). App playback/metronome
+  output is not counted. The sidebar **Statistics** dashboard aggregates local-day/week/month/year
+  totals, activity charts (last 30 days / 12 weeks / 12 months / 5 years), time-of-day distribution,
+  current streak, and a per-piano donut breakdown using Swift Charts; sessions crossing local
+  midnight or hour boundaries are split proportionally.
 
 ### Notation and views
 - Custom native engraver (Swift + Canvas) for a MusicXML/MIDI subset: treble and bass clefs,

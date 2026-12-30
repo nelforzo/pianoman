@@ -114,6 +114,7 @@ final class SessionModel: ObservableObject {
 
     /// `.grand` is the default; single-staff drills fall back to `.staff`.
     @Published var viewMode: ScoreViewMode = .grand
+    @Published var showingStats = false
 
     @Published var midiHandSplit: MIDIHandSplit = .automatic {
         didSet {
@@ -229,6 +230,12 @@ final class SessionModel: ObservableObject {
     @Published private(set) var progress = PracticeProgress()
     private let progressStore = ProgressStore()
     private let importedStore = ImportedMusicStore()
+    private let statsStore = PracticeStatsStore()
+    @Published private(set) var statsSessions: [PracticeSession] = []
+    private var statsCompletedSessions: [PracticeSession] = []
+    private var statsTracker = PracticeSessionTracker(idleTimeout: 90)
+    private var statsDirty = false
+    private var statsTickTask: Task<Void, Never>?
 
     private var tempoDrillID: String?
     private var practice: StepPractice
@@ -254,6 +261,8 @@ final class SessionModel: ObservableObject {
         practice = StepPractice(drill: DrillLibrary.all[0])
         cursorIndex = practice.cursorIndex
         progress = progressStore.load()
+        statsCompletedSessions = statsStore.load()
+        statsSessions = statsCompletedSessions
         midiHandSplit = Self.loadMIDIHandSplit()
         midiGrid = Self.loadMIDIGrid()
         midiPickup = Self.loadMIDIPickup()
@@ -280,6 +289,13 @@ final class SessionModel: ObservableObject {
             }
         }
         midiAvailable = midi.start()
+
+        statsTickTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(15))
+                self?.tickStats()
+            }
+        }
 
         applyDevLaunchArguments()
     }
@@ -311,6 +327,7 @@ final class SessionModel: ObservableObject {
 
     deinit {
         playbackTask?.cancel()
+        statsTickTask?.cancel()
         midi.stop()
     }
 
@@ -866,6 +883,9 @@ final class SessionModel: ObservableObject {
         switch event.kind {
         case .noteOn:
             midiNotes.insert(event.midiNote)
+            if event.source == .midi {
+                recordStatsNoteOn(event)
+            }
         case .noteOff:
             midiNotes.remove(event.midiNote)
         }
@@ -882,6 +902,52 @@ final class SessionModel: ObservableObject {
         case .tempo:
             handleTempo(event)
         }
+    }
+
+    // MARK: - Practice statistics
+
+    private func recordStatsNoteOn(_ event: NoteInputEvent) {
+        let date = Date(timeIntervalSinceReferenceDate: event.timestamp)
+        if let finished = statsTracker.recordNoteOn(at: date, instrument: event.instrument) {
+            statsCompletedSessions.append(finished)
+        }
+        statsDirty = true
+    }
+
+    /// Called periodically from the background tick task and after idle
+    /// finalization; saves completed sessions plus a snapshot of the active one.
+    private func tickStats(now: Date = Date()) {
+        if let finished = statsTracker.finalizeIfIdle(now: now) {
+            statsCompletedSessions.append(finished)
+            statsDirty = true
+        }
+        guard statsDirty else { return }
+        flushStats()
+    }
+
+    /// Refresh the dashboard immediately (e.g. when opening Statistics).
+    func refreshStatsNow() {
+        tickStats(now: Date())
+        statsSessions = currentStatsRecords()
+    }
+
+    private func currentStatsRecords() -> [PracticeSession] {
+        var records = statsCompletedSessions
+        if let current = statsTracker.current {
+            if let index = records.firstIndex(where: { $0.id == current.id }) {
+                records[index] = current
+            } else {
+                records.append(current)
+            }
+        }
+        return records
+    }
+
+    private func flushStats() {
+        let records = currentStatsRecords()
+        statsStore.save(records)
+        statsSessions = records
+        statsDirty = false
     }
 
     private func handleStep(_ event: NoteInputEvent) {
@@ -1076,7 +1142,11 @@ struct ContentView: View {
             sidebar
                 .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 300)
         } detail: {
-            detail
+            if model.showingStats {
+                StatisticsDashboard(sessions: model.statsSessions)
+            } else {
+                detail
+            }
         }
         .fileImporter(
             isPresented: $model.isShowingImporter,
@@ -1100,9 +1170,9 @@ struct ContentView: View {
         }
         .background(
             KeyboardMonitor(
-                onArrow: { model.moveCursor(by: $0) },
-                onSpace: { model.togglePlayback() },
-                onReset: { model.resetPointer() }
+                onArrow: { if !model.showingStats { model.moveCursor(by: $0) } },
+                onSpace: { if !model.showingStats { model.togglePlayback() } },
+                onReset: { if !model.showingStats { model.resetPointer() } }
             )
             .frame(width: 0, height: 0)
         )
@@ -1138,9 +1208,11 @@ struct ContentView: View {
 
     private var drillSelection: Binding<Int?> {
         Binding(
-            get: { model.sidebarSelectionIndex },
+            get: { model.showingStats ? nil : model.sidebarSelectionIndex },
             set: { newValue in
-                if let newValue, newValue != model.drillIndex {
+                guard let newValue else { return }
+                model.showingStats = false
+                if newValue != model.drillIndex {
                     model.drillIndex = newValue
                 }
             }
@@ -1177,6 +1249,29 @@ struct ContentView: View {
             .padding(.horizontal, 16)
             .padding(.top, 16)
             .padding(.bottom, 10)
+
+            Button {
+                model.showingStats = true
+                model.refreshStatsNow()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "chart.bar.xaxis")
+                        .frame(width: 18)
+                    Text("Statistics")
+                        .font(.callout.weight(.medium))
+                    Spacer()
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 7)
+                .background(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(model.showingStats ? Color.accentColor.opacity(0.16) : Color.clear)
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .padding(.bottom, 6)
 
             List(selection: drillSelection) {
                 ForEach(Array(model.builtInChapters.enumerated()), id: \.element.id) { _, chapter in

@@ -27,6 +27,8 @@ public struct NoteInputEvent: Sendable, Hashable {
     public let channel: Int
     public let source: InputSource
     public let timestamp: TimeInterval
+    /// Source instrument when known (from CoreMIDI device metadata).
+    public let instrument: PianoInstrument?
 
     public init(
         kind: Kind,
@@ -34,7 +36,8 @@ public struct NoteInputEvent: Sendable, Hashable {
         velocity: Int,
         channel: Int = 0,
         source: InputSource,
-        timestamp: TimeInterval
+        timestamp: TimeInterval,
+        instrument: PianoInstrument? = nil
     ) {
         self.kind = kind
         self.midiNote = midiNote
@@ -42,6 +45,7 @@ public struct NoteInputEvent: Sendable, Hashable {
         self.channel = channel
         self.source = source
         self.timestamp = timestamp
+        self.instrument = instrument
     }
 
     public var isNoteOn: Bool { kind == .noteOn }
