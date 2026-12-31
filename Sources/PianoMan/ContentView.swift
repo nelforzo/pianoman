@@ -53,6 +53,39 @@ final class RenameState: ObservableObject {
     @Published var text: String = ""
 }
 
+private struct SheetNoteRowLayout: Layout {
+    var spacing: CGFloat
+    var leadingFraction: CGFloat
+
+    private func widths(for totalWidth: CGFloat) -> (CGFloat, CGFloat) {
+        let available = max(totalWidth - spacing, 0)
+        let leading = available * leadingFraction
+        return (leading, available - leading)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let totalWidth = proposal.width ?? 0
+        guard subviews.count == 2 else { return .zero }
+        let (leadingWidth, trailingWidth) = widths(for: totalWidth)
+        let leadingSize = subviews[0].sizeThatFits(ProposedViewSize(width: leadingWidth, height: nil))
+        let trailingSize = subviews[1].sizeThatFits(ProposedViewSize(width: trailingWidth, height: nil))
+        return CGSize(width: totalWidth, height: max(leadingSize.height, trailingSize.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let (leadingWidth, trailingWidth) = widths(for: bounds.width)
+        subviews[0].place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            proposal: ProposedViewSize(width: leadingWidth, height: nil)
+        )
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX + leadingWidth + spacing, y: bounds.minY),
+            proposal: ProposedViewSize(width: trailingWidth, height: bounds.height)
+        )
+    }
+}
+
 struct TempoMessage: Equatable {
     let text: String
     let isError: Bool
@@ -1526,7 +1559,7 @@ struct ContentView: View {
                 VStack(spacing: 14) {
                     drillHeader(width: sheetRowWidth)
 
-                    HStack(alignment: .top, spacing: rowSpacing) {
+                    SheetNoteRowLayout(spacing: rowSpacing, leadingFraction: 0.8) {
                         Group {
                             switch effectiveViewMode {
                             case .staff:
@@ -1756,7 +1789,8 @@ struct ContentView: View {
                     .minimumScaleFactor(0.7)
             }
         }
-        .frame(width: width, height: 104)
+        .frame(width: width)
+        .frame(maxHeight: .infinity)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.04))
