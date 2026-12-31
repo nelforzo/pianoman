@@ -98,10 +98,7 @@ struct StatisticsDashboard: View {
                     }
                 )
 
-                LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 340), spacing: 16)],
-                    spacing: 16
-                ) {
+                HStack(alignment: .top, spacing: 16) {
                     panel(title: "Time of day", subtitle: "Minutes practiced by local hour") {
                         if hours.contains(where: { $0.minutes > 0 }) {
                             timeOfDayChart(hours, palette: palette)
@@ -166,7 +163,7 @@ struct StatisticsDashboard: View {
                             .lineLimit(1)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                 .padding(14)
                 .background(cardBackground)
             }
@@ -278,7 +275,7 @@ struct StatisticsDashboard: View {
             content()
         }
         .padding(18)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(cardBackground)
     }
 
