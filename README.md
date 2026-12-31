@@ -9,7 +9,8 @@ available MIDI/MusicXML sources**.
 > requested features: Find Music menu with download links, Play/Listen (Space to toggle) with
 > Both hands, grand-staff view, chord preservation (no missing notes), continuous horizontal
 > sheet strip with cursor auto-scroll, one sidebar item per imported piece with a hand picker,
-> right-click Delete from Library, and shared-origin MIDI timing. The only major planned feature
+> right-click Rename/Delete from Library, a fixed 88-key on-screen keyboard, and shared-origin
+> MIDI timing. The only major planned feature
 > not yet implemented is the microphone fallback.
 
 ## Implemented features (current build)
@@ -100,7 +101,8 @@ bar with a BPM text field + stepper (30–240 BPM) and a reset-to-original-tempo
 - **Library** — imported files are copied to
   `~/Library/Application Support/Piano Man/Imported` and re-parsed on launch. Each imported piece
   is **one sidebar row**; a **Right hand | Left hand** picker in the detail bar switches hands
-  (sidebar selection stays on the piece row). Right-click a piece row → **Delete from Library**
+  (sidebar selection stays on the piece row). Right-click a piece row to **Rename…** it (the
+  custom name is persisted and applied to its hand drills) or **Delete from Library**, which
   removes the stored copy and its saved progress; your original file elsewhere is untouched.
 - **Find Music menu** — **Import Score…** (⌘I) plus links opening in the browser, grouped into
   Classical MIDI, Contemporary & General MIDI, and Scores & MusicXML.
@@ -110,9 +112,10 @@ bar with a BPM text field + stepper (30–240 BPM) and a reset-to-original-tempo
   incremental running-status MIDI byte parser; per-source held-note tracking.
 - **MIDI output** — hints and playback are echoed to every connected destination (so notes can
   sound through the piano itself).
-- **On-screen keyboard** — dynamic three-octave keyboard follows the expected/pressed note and
-  shows note names, pressed keys and red wrong-note highlights; a large next-note display sits
-  to its right. Computer-keyboard note input is no longer active.
+- **On-screen keyboard** — a fixed full 88-key layout (A0–C8) with note names, pressed keys and
+  red wrong-note highlights spans the full width below the score. A next-note indicator sits
+  beside the sheet (80% sheet / 20% indicator), matching the sheet's height and vertically
+  centering its contents. Computer-keyboard note input is no longer active.
 - **Keyboard shortcuts** — **Space** toggles Listen/Stop, **R** resets the practice pointer
   (ignored while file picker/alerts have focus), **← →** browse notes, letter keys play notes.
 - **Sound** — `AVAudioEngine` + `AVAudioUnitSampler` using the macOS General MIDI DLS bank
@@ -136,7 +139,8 @@ bar with a BPM text field + stepper (30–240 BPM) and a reset-to-original-tempo
 - Grand-staff view and chord support so Chopin-style MIDI files no longer lose notes; shared-origin
   trimming keeps both hands aligned.
 - Continuous horizontal sheet with cursor auto-scroll instead of one long vertical page.
-- Imported pieces grouped as one sidebar row with a hand picker; right-click delete.
+- Imported pieces grouped as one sidebar row with a hand picker; right-click rename/delete.
+- Full 88-key fixed keyboard, score/next-note 80/20 split, and equal-height statistics cards.
 - Chords preserved through import, rendering, playback, Step mode and Tempo mode; non-ASCII file
   names no longer collide in piece ids.
 
@@ -411,8 +415,9 @@ optional hands-separate filter. Selecting the row opens the right hand (or the o
 **Right hand | Left hand** segmented picker in the detail bar switches hands, and **Grand** view
 shows both while **Both hands** plays both. The row shows a check when all hands are completed
 (or `1/2` when only one is), the best Tempo percentage, and a tooltip listing the hands.
-Right-click an imported piece row for **Delete from Library**: it removes the app's stored copy
-(under `Application Support/Piano Man/Imported`) and its saved progress; the original file on disk
+Right-click an imported piece row to **Rename…** (persisted across launches and applied to both
+hand drills) or **Delete from Library**: deleting removes the app's stored copy (under
+`Application Support/Piano Man/Imported`) and its saved progress; the original file on disk
 elsewhere is untouched.
 
 ### ABC and JSON — best for *authoring drills*
