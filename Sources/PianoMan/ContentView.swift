@@ -47,6 +47,12 @@ struct ImportedPieceGroup: Identifiable {
     var drillIndices: [Int] { [rightIndex, leftIndex].compactMap { $0 } }
 }
 
+@MainActor
+final class RenameState: ObservableObject {
+    @Published var group: ImportedPieceGroup?
+    @Published var text: String = ""
+}
+
 struct TempoMessage: Equatable {
     let text: String
     let isError: Bool
@@ -141,9 +147,17 @@ final class SessionModel: ObservableObject {
         }
     }
 
+    @Published var noteNameStyle: NoteNameStyle = .letters {
+        didSet {
+            guard noteNameStyle != oldValue else { return }
+            UserDefaults.standard.set(noteNameStyle.rawValue, forKey: Self.noteNameStyleDefaultsKey)
+        }
+    }
+
     private static let midiSplitDefaultsKey = "PianoMan.midiHandSplit"
     private static let midiGridDefaultsKey = "PianoMan.midiGrid"
     private static let midiPickupDefaultsKey = "PianoMan.midiPickup"
+    private static let noteNameStyleDefaultsKey = "PianoMan.noteNameStyle"
 
     private static func midiSplitPersistedValue(_ split: MIDIHandSplit) -> Int {
         switch split {
@@ -185,6 +199,14 @@ final class SessionModel: ObservableObject {
             return 0 // 0 = Auto
         }
         return [0, 0.5, 0.25, 0.125, 0.0625].contains(stored) ? stored : 0
+    }
+
+    private static func loadNoteNameStyle() -> NoteNameStyle {
+        guard let raw = UserDefaults.standard.string(forKey: noteNameStyleDefaultsKey),
+              let style = NoteNameStyle(rawValue: raw) else {
+            return .letters
+        }
+        return style
     }
 
     // Step mode
@@ -230,6 +252,8 @@ final class SessionModel: ObservableObject {
     @Published private(set) var progress = PracticeProgress()
     private let progressStore = ProgressStore()
     private let importedStore = ImportedMusicStore()
+    private static let importedTitleOverridesKey = "importedPieceTitleOverrides"
+    private var importedTitleOverrides: [String: String] = [:]
     private let statsStore = PracticeStatsStore()
     @Published private(set) var statsSessions: [PracticeSession] = []
     private var statsCompletedSessions: [PracticeSession] = []
@@ -266,7 +290,9 @@ final class SessionModel: ObservableObject {
         midiHandSplit = Self.loadMIDIHandSplit()
         midiGrid = Self.loadMIDIGrid()
         midiPickup = Self.loadMIDIPickup()
-        importedDrills = importedStore.loadAll(midiOptions: midiImportOptions)
+        noteNameStyle = Self.loadNoteNameStyle()
+        importedTitleOverrides = (UserDefaults.standard.dictionary(forKey: Self.importedTitleOverridesKey) as? [String: String]) ?? [:]
+        importedDrills = loadImportedDrills()
 
         audioAvailable = sampler.ensureRunning()
         audioIssue = sampler.loadError
@@ -438,11 +464,15 @@ final class SessionModel: ObservableObject {
     var tempoNextNoteName: String? {
         guard let index = tempoCursorNoteIndex,
               drill.notes.indices.contains(index) else { return nil }
-        return drill.notes[index].note.pitch?.displayName
+        return noteLabel(drill.notes[index].note)
     }
 
-    private func noteLabel(_ note: ScoreNote) -> String {
-        note.pitches.map(\.displayName).joined(separator: " + ")
+    func pitchName(_ midi: Int) -> String {
+        Pitch.fromMIDI(midi).displayName(style: noteNameStyle)
+    }
+
+    func noteLabel(_ note: ScoreNote) -> String {
+        note.pitches.map { $0.displayName(style: noteNameStyle) }.joined(separator: " + ")
     }
 
     var inputStatusText: String {
@@ -461,7 +491,7 @@ final class SessionModel: ObservableObject {
 
     var lastNoteText: String? {
         guard let lastEvent else { return nil }
-        return "\(lastEvent.pitch.displayName) · vel \(lastEvent.velocity)"
+        return "\(lastEvent.pitch.displayName(style: noteNameStyle)) · vel \(lastEvent.velocity)"
     }
 
     func drillProgress(for drill: Drill) -> DrillProgress? {
@@ -523,11 +553,14 @@ final class SessionModel: ObservableObject {
             progress[drillID] = nil
         }
         progressStore.save(progress)
+        if importedTitleOverrides.removeValue(forKey: group.id) != nil {
+            UserDefaults.standard.set(importedTitleOverrides, forKey: Self.importedTitleOverridesKey)
+        }
 
         stopPlayback()
         stopTempo()
         cancelTransientFeedback()
-        importedDrills = importedStore.loadAll(midiOptions: midiImportOptions)
+        importedDrills = loadImportedDrills()
 
         let all = drills
         guard !all.isEmpty else { return }
@@ -544,11 +577,48 @@ final class SessionModel: ObservableObject {
         resetPractice()
     }
 
+    /// Loads stored imports and applies any user-renamed titles.
+    private func loadImportedDrills() -> [Drill] {
+        let loaded = importedStore.loadAll(midiOptions: midiImportOptions)
+        guard !importedTitleOverrides.isEmpty else { return loaded }
+        return loaded.map { drill in
+            guard let pieceID = drill.pieceID,
+                  let override = importedTitleOverrides[pieceID], !override.isEmpty else {
+                return drill
+            }
+            let parts = drill.title.components(separatedBy: " — ")
+            let suffix = parts.count > 1 ? parts.dropFirst().joined(separator: " — ") : nil
+            let newTitle = suffix.map { "\(override) — \($0)" } ?? override
+            return Drill(
+                id: drill.id,
+                title: newTitle,
+                detail: drill.detail,
+                clef: drill.clef,
+                keySignatureFifths: drill.keySignatureFifths,
+                timeSignature: drill.timeSignature,
+                measures: drill.notesByMeasure.map { $0.map(\.note) },
+                pieceID: drill.pieceID,
+                hand: drill.hand,
+                defaultBPM: drill.defaultBPM,
+                pickupBeats: drill.pickupBeats,
+                importDiagnostics: drill.importDiagnostics
+            )
+        }
+    }
+
+    func renameImportedPiece(_ group: ImportedPieceGroup, to newTitle: String) {
+        let trimmed = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        importedTitleOverrides[group.id] = trimmed
+        UserDefaults.standard.set(importedTitleOverrides, forKey: Self.importedTitleOverridesKey)
+        importedDrills = loadImportedDrills()
+    }
+
     /// Re-parses the imported library (e.g. after changing MIDI split options)
     /// and keeps the current selection when possible.
     private func reloadImportedDrills(selecting explicitID: String? = nil) {
         let previousID = drills.indices.contains(drillIndex) ? drills[drillIndex].id : nil
-        importedDrills = importedStore.loadAll(midiOptions: midiImportOptions)
+        importedDrills = loadImportedDrills()
 
         let all = drills
         let targetID = explicitID ?? previousID
@@ -963,19 +1033,19 @@ final class SessionModel: ObservableObject {
             } else {
                 let name = drill.notes.indices.contains(noteIndex)
                     ? noteLabel(drill.notes[noteIndex].note)
-                    : event.pitch.displayName
+                    : event.pitch.displayName(style: noteNameStyle)
                 setTransientFeedback(.correct(noteName: name), clearAfter: 0.65)
             }
         case .chordProgress(_, let remaining):
-            let names = remaining.map { Pitch.fromMIDI($0).displayName }.joined(separator: " + ")
+            let names = remaining.map { pitchName($0) }.joined(separator: " + ")
             setTransientFeedback(.partial(remaining: names), clearAfter: 1.6)
         case .wrong(let played, let expected):
             setTransientFeedback(
                 .wrong(
                     playedMidi: played,
-                    playedName: Pitch.fromMIDI(played).displayName,
+                    playedName: pitchName(played),
                     expectedMidi: expected,
-                    expectedName: Pitch.fromMIDI(expected).displayName
+                    expectedName: pitchName(expected)
                 ),
                 clearAfter: 1.6
             )
@@ -1008,13 +1078,13 @@ final class SessionModel: ObservableObject {
                 timing = "\(ms) ms early"
             }
             setTempoMessage(
-                TempoMessage(text: "✓ \(event.pitch.displayName) — \(timing)", isError: false),
+                TempoMessage(text: "✓ \(event.pitch.displayName(style: noteNameStyle)) — \(timing)", isError: false),
                 clearAfter: 0.9
             )
         case .extra(let midi, _):
             setTempoMessage(
                 TempoMessage(
-                    text: "✗ Extra note: \(Pitch.fromMIDI(midi).displayName)",
+                    text: "✗ Extra note: \(pitchName(midi))",
                     isError: true,
                     wrongMidiNote: midi
                 ),
@@ -1061,8 +1131,9 @@ final class SessionModel: ObservableObject {
 }
 
 struct ContentView: View {
-    @StateObject private var model = SessionModel()
+    @ObservedObject var model: SessionModel
     @Environment(\.colorScheme) private var colorScheme
+    @StateObject private var renameState = RenameState()
 
     private var drill: Drill { model.drill }
 
@@ -1102,7 +1173,7 @@ struct ContentView: View {
     }
 
     private func noteLabel(_ note: ScoreNote) -> String {
-        note.pitches.map(\.displayName).joined(separator: " + ")
+        model.noteLabel(note)
     }
 
     private var playbackStatusText: String {
@@ -1168,6 +1239,18 @@ struct ContentView: View {
         } message: {
             Text(model.importError ?? "")
         }
+        .alert("Rename Piece", isPresented: renamePresented) {
+            TextField("Piece name", text: $renameState.text)
+            Button("Cancel", role: .cancel) { renameState.group = nil }
+            Button("Rename") {
+                if let group = renameState.group {
+                    model.renameImportedPiece(group, to: renameState.text)
+                }
+                renameState.group = nil
+            }
+        } message: {
+            Text("Enter a new name for this imported piece.")
+        }
         .background(
             KeyboardMonitor(
                 onArrow: { if !model.showingStats { model.moveCursor(by: $0) } },
@@ -1200,6 +1283,15 @@ struct ContentView: View {
             get: { model.importError != nil },
             set: { newValue in
                 if !newValue { model.importError = nil }
+            }
+        )
+    }
+
+    private var renamePresented: Binding<Bool> {
+        Binding(
+            get: { renameState.group != nil },
+            set: { newValue in
+                if !newValue { renameState.group = nil }
             }
         )
     }
@@ -1307,62 +1399,6 @@ struct ContentView: View {
                 .buttonStyle(.borderless)
                 .help("Import a MusicXML (.musicxml, .xml, .mxl) or MIDI (.mid, .midi) file")
 
-                HStack(spacing: 6) {
-                    Text("MIDI hands")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
-                    Picker("MIDI hands", selection: $model.midiHandSplit) {
-                        Text("Auto").tag(MIDIHandSplit.automatic)
-                        Text("Split at C3").tag(MIDIHandSplit.pitch(48))
-                        Text("Split at C4").tag(MIDIHandSplit.pitch(60))
-                        Text("Split at C5").tag(MIDIHandSplit.pitch(72))
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(width: 112)
-                    .help("How a single MIDI stream is split between hands. Changing this re-parses imported MIDI files.")
-                }
-
-                HStack(spacing: 6) {
-                    Text("MIDI grid")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
-                    Picker("MIDI grid", selection: $model.midiGrid) {
-                        Text("Auto").tag(0.0)
-                        Text("1/8").tag(0.5)
-                        Text("1/16").tag(0.25)
-                        Text("1/32").tag(0.125)
-                        Text("1/64").tag(0.0625)
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(width: 112)
-                    .help("Quantization grid for MIDI import. Auto starts at 1/16 and refines to 1/32 or 1/64 when ornaments/grace notes would otherwise collapse into chords. Changing this re-parses imported MIDI files.")
-                }
-
-                HStack(spacing: 6) {
-                    Text("MIDI pickup")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
-                    Picker("MIDI pickup", selection: $model.midiPickup) {
-                        Text("Auto").tag(MIDIPickup.automatic)
-                        Text("Off").tag(MIDIPickup.none)
-                        Text("½ beat").tag(MIDIPickup.beats(0.5))
-                        Text("1 beat").tag(MIDIPickup.beats(1.0))
-                        Text("1½ beats").tag(MIDIPickup.beats(1.5))
-                        Text("2 beats").tag(MIDIPickup.beats(2.0))
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .controlSize(.small)
-                    .frame(width: 112)
-                    .help("Length of the first pickup/anacrusis measure. Auto detects a likely pickup; Off starts measure 1 on the first note. Changing this re-parses imported MIDI files.")
-                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -1431,6 +1467,10 @@ struct ContentView: View {
         .tag(group.primaryIndex)
         .help(handNames.isEmpty ? group.title : "\(group.title) — \(handNames)")
         .contextMenu {
+            Button("Rename…") {
+                renameState.group = group
+                renameState.text = group.title
+            }
             Button("Delete from Library", role: .destructive) {
                 model.deleteImportedPiece(group)
             }
@@ -1457,8 +1497,8 @@ struct ContentView: View {
 
                 if model.hasMultipleHands {
                     Picker("Practice hand", selection: handSelectionBinding) {
-                        Text("Right hand").tag(DrillHand.right)
                         Text("Left hand").tag(DrillHand.left)
+                        Text("Right hand").tag(DrillHand.right)
                     }
                     .pickerStyle(.segmented)
                     .labelsHidden()
@@ -1477,40 +1517,19 @@ struct ContentView: View {
             detailTopBar
 
             GeometryReader { geometry in
-                let sheetWidth = max(geometry.size.width - 56, 360)
+                let sheetRowWidth = max(geometry.size.width - 56, 360)
+                let rowSpacing: CGFloat = 16
+                let available = max(sheetRowWidth - rowSpacing, 200)
+                let sheetWidth = available * 0.8
+                let noteWidth = available * 0.2
 
                 VStack(spacing: 14) {
-                    drillHeader(width: sheetWidth)
+                    drillHeader(width: sheetRowWidth)
 
-                        switch effectiveViewMode {
-                        case .staff:
-                            NotationSheet(
-                                drill: drill,
-                                cursorIndex: activeCursorIndex,
-                                maxWidth: sheetWidth,
-                                cursorState: activeCursorState,
-                                noteColors: tempoNoteColors
-                            )
-                        case .lane:
-                            NoteLaneSheet(
-                                drill: drill,
-                                cursorIndex: activeCursorIndex,
-                                maxWidth: sheetWidth,
-                                cursorState: activeCursorState,
-                                noteColors: tempoNoteColors
-                            )
-                        case .grand:
-                            if let pair = model.grandStaffDrills {
-                                GrandStaffSheet(
-                                    rightDrill: pair.right,
-                                    leftDrill: pair.left,
-                                    activeHand: model.drill.hand,
-                                    cursorIndex: activeCursorIndex,
-                                    maxWidth: sheetWidth,
-                                    cursorState: activeCursorState,
-                                    noteColors: tempoNoteColors
-                                )
-                            } else {
+                    HStack(alignment: .top, spacing: rowSpacing) {
+                        Group {
+                            switch effectiveViewMode {
+                            case .staff:
                                 NotationSheet(
                                     drill: drill,
                                     cursorIndex: activeCursorIndex,
@@ -1518,11 +1537,45 @@ struct ContentView: View {
                                     cursorState: activeCursorState,
                                     noteColors: tempoNoteColors
                                 )
+                            case .lane:
+                                NoteLaneSheet(
+                                    drill: drill,
+                                    cursorIndex: activeCursorIndex,
+                                    maxWidth: sheetWidth,
+                                    cursorState: activeCursorState,
+                                    noteColors: tempoNoteColors
+                                )
+                            case .grand:
+                                if let pair = model.grandStaffDrills {
+                                    GrandStaffSheet(
+                                        rightDrill: pair.right,
+                                        leftDrill: pair.left,
+                                        activeHand: model.drill.hand,
+                                        cursorIndex: activeCursorIndex,
+                                        maxWidth: sheetWidth,
+                                        cursorState: activeCursorState,
+                                        noteColors: tempoNoteColors
+                                    )
+                                } else {
+                                    NotationSheet(
+                                        drill: drill,
+                                        cursorIndex: activeCursorIndex,
+                                        maxWidth: sheetWidth,
+                                        cursorState: activeCursorState,
+                                        noteColors: tempoNoteColors
+                                    )
+                                }
                             }
                         }
-                    inputPanel(width: sheetWidth)
+                        .frame(width: sheetWidth)
 
-                    transportControls(width: sheetWidth)
+                        noteDisplay(width: noteWidth)
+                    }
+                    .frame(width: sheetRowWidth)
+
+                    inputPanel(width: sheetRowWidth)
+
+                    transportControls(width: sheetRowWidth)
                 }
                 .padding(.top, 6)
                 .padding(.bottom, 22)
@@ -1581,9 +1634,6 @@ struct ContentView: View {
     }
 
     private func inputPanel(width: CGFloat) -> some View {
-        let noteWidth: CGFloat = 190
-        let spacing: CGFloat = 24
-        let keyboardWidth = min(600, max(320, width - noteWidth - spacing))
         return VStack(spacing: 12) {
             HStack(spacing: 8) {
                 Circle()
@@ -1621,38 +1671,18 @@ struct ContentView: View {
             }
             .frame(width: width)
 
-            HStack(alignment: .center, spacing: spacing) {
-                PianoKeyboardView(
-                    pressedNotes: model.pressedNotes,
-                    wrongNotes: model.wrongNotes,
-                    focusNote: keyboardFocusNote,
-                    width: keyboardWidth
-                )
-                noteDisplay
-            }
+            PianoKeyboardView(
+                pressedNotes: model.pressedNotes,
+                wrongNotes: model.wrongNotes,
+                noteNameStyle: model.noteNameStyle,
+                width: width
+            )
             .frame(width: width)
         }
         .padding(.top, 2)
     }
 
-    /// The note the on-screen keyboard should keep in view: the most recently
-    /// pressed/held MIDI note if any, otherwise the currently expected note.
-    private var keyboardFocusNote: Int? {
-        if let last = model.lastEvent, model.pressedNotes.contains(last.midiNote) {
-            return last.midiNote
-        }
-        if let held = model.pressedNotes.max() {
-            return held
-        }
-        guard let index = activeCursorIndex, drill.notes.indices.contains(index) else {
-            return nil
-        }
-        let midis = drill.notes[index].note.midiNotes
-        guard let minNote = midis.min(), let maxNote = midis.max() else { return nil }
-        return (minNote + maxNote) / 2
-    }
-
-    private var noteDisplay: some View {
+    private func noteDisplay(width: CGFloat) -> some View {
         let palette = NotationPalette(colorScheme: colorScheme)
         let wrongColor = practiceCursorColor(state: .wrong, palette: palette, colorScheme: colorScheme)
         let doneColor = practiceCursorColor(state: .completed, palette: palette, colorScheme: colorScheme)
@@ -1680,7 +1710,7 @@ struct ContentView: View {
             color = wrongColor
         } else if let wrongMidi = model.wrongNotes.first {
             caption = "YOU PLAYED"
-            name = Pitch.fromMIDI(wrongMidi).displayName
+            name = model.pitchName(wrongMidi)
             if let expected = activeNote {
                 detail = "Expected \(noteLabel(expected.note))"
             }
@@ -1726,7 +1756,7 @@ struct ContentView: View {
                     .minimumScaleFactor(0.7)
             }
         }
-        .frame(width: 190, height: 104)
+        .frame(width: width, height: 104)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.04))

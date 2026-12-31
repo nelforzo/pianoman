@@ -267,3 +267,17 @@ import Testing
     #expect(single.systems.count == 1)
     #expect(abs(single.systems[0].measures[0].width - denseMeasure.width) < 1e-9)
 }
+
+@Test func noteNameStyles() {
+    let c4 = Pitch(.c, 4)
+    let eb4 = Pitch(.e, 4, alter: -1)
+    let fs4 = Pitch(.f, 4, alter: 1)
+    #expect(c4.displayName(style: .letters) == "C4")
+    #expect(c4.displayName(style: .solfege) == "Do4")
+    #expect(eb4.displayName(style: .solfege) == "Mi♭4")
+    #expect(fs4.displayName(style: .solfege) == "Fa♯4")
+    #expect(c4.displayName(style: .japanese) == "ド4")
+    #expect(eb4.displayName(style: .japanese) == "ミ♭4")
+    #expect(Pitch(.b, 3).displayName(style: .solfege) == "Si3")
+    #expect(Pitch(.b, 3).displayName(style: .japanese) == "シ3")
+}

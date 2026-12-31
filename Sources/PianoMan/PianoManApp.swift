@@ -13,6 +13,7 @@ private func openMusicLink(_ string: String) {
 @main
 struct PianoManApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var model: SessionModel
 
     @MainActor
     init() {
@@ -20,11 +21,12 @@ struct PianoManApp: App {
         if SnapshotMode.runIfRequested() {
             exit(0)
         }
+        _model = StateObject(wrappedValue: SessionModel())
     }
 
     var body: some Scene {
         Window("Piano Man", id: "main") {
-            ContentView()
+            ContentView(model: model)
                 .frame(minWidth: 920, minHeight: 620)
         }
         .defaultSize(width: 1180, height: 760)
@@ -77,6 +79,10 @@ struct PianoManApp: App {
                     }
                 }
             }
+        }
+
+        Settings {
+            SettingsView(model: model)
         }
     }
 }

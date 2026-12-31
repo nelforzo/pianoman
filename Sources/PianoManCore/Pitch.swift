@@ -31,6 +31,51 @@ public enum Letter: Int, CaseIterable, Sendable, Codable {
     }
 }
 
+/// How note names are displayed in the app.
+public enum NoteNameStyle: String, CaseIterable, Codable, Sendable {
+    /// C, D, E, F, G, A, B
+    case letters
+    /// Fixed-do solfège: Do, Re, Mi, Fa, Sol, La, Si
+    case solfege
+    /// Japanese katakana fixed-do: ド, レ, ミ, ファ, ソ, ラ, シ
+    case japanese
+
+    public var title: String {
+        switch self {
+        case .letters: "Letters (C D E)"
+        case .solfege: "Solfège (Do Re Mi)"
+        case .japanese: "Japanese (ド レ ミ)"
+        }
+    }
+
+    public func name(for letter: Letter) -> String {
+        switch self {
+        case .letters:
+            return letter.name
+        case .solfege:
+            switch letter {
+            case .c: return "Do"
+            case .d: return "Re"
+            case .e: return "Mi"
+            case .f: return "Fa"
+            case .g: return "Sol"
+            case .a: return "La"
+            case .b: return "Si"
+            }
+        case .japanese:
+            switch letter {
+            case .c: return "ド"
+            case .d: return "レ"
+            case .e: return "ミ"
+            case .f: return "ファ"
+            case .g: return "ソ"
+            case .a: return "ラ"
+            case .b: return "シ"
+            }
+        }
+    }
+}
+
 /// A spelled pitch: letter + octave + chromatic alteration.
 /// Keeping the spelling (rather than only a MIDI number) is what lets the
 /// notation view place a note on the right line/space and draw accidentals.
@@ -73,6 +118,11 @@ public struct Pitch: Hashable, Sendable, Codable {
 
     /// Human-readable name, e.g. "C4", "F♯4".
     public var displayName: String {
+        displayName(style: .letters)
+    }
+
+    /// Human-readable name using the selected note-name style, e.g. "Do4".
+    public func displayName(style: NoteNameStyle) -> String {
         let accidental: String
         if alter > 0 {
             accidental = String(repeating: "♯", count: alter)
@@ -81,6 +131,6 @@ public struct Pitch: Hashable, Sendable, Codable {
         } else {
             accidental = ""
         }
-        return "\(letter.name)\(accidental)\(octave)"
+        return "\(style.name(for: letter))\(accidental)\(octave)"
     }
 }

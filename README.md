@@ -46,6 +46,11 @@ bar with a BPM text field + stepper (30–240 BPM) and a reset-to-original-tempo
   current streak, and a per-piano donut breakdown using Swift Charts; sessions crossing local
   midnight or hour boundaries are split proportionally.
 
+- **Settings window (⌘,)** — categorized into **Display** and **Import**. Display switches note
+  names between Letter (C D E), fixed-do Solfège (Do Re Mi), and Japanese (ド レ ミ); the styling
+  applies to the next-note display, on-screen keyboard, hints and feedback. Import holds the MIDI
+  hands/grid/pickup options; the sidebar keeps the **Import Score…** button.
+
 ### Notation and views
 - Custom native engraver (Swift + Canvas) for a MusicXML/MIDI subset: treble and bass clefs,
   key-signature symbols drawn on the staff plus key-aware accidentals (sharps/flats/naturals,
@@ -80,10 +85,10 @@ bar with a BPM text field + stepper (30–240 BPM) and a reset-to-original-tempo
 - **MIDI** (`.mid`, `.midi`) — native SMF parser (formats 0/1, running status, variable-length
   deltas, tempo/time-signature/track-name meta, GM percussion ignored). Automatic hand split uses
   right/left name hints and mean pitch; a single stream falls back to a pitch split at C4. The
-  sidebar **MIDI hands** picker (Auto / Split at C3 / C4 / C5) overrides this, persists, and
-  re-parses imported MIDI files. The **MIDI grid** picker selects 1/8, 1/16 (default), 1/32, or
-  1/64 quantization (32nd/64th note values are rendered with the matching flags/rests); the
-  **MIDI pickup** picker chooses Auto / Off / 0.5–2 beats. **Leading silence is trimmed once for
+  **Settings → Import** lets you override MIDI hands (Auto / Split at C3 / C4 / C5), MIDI grid
+  (Auto or 1/8, 1/16, 1/32, 1/64 quantization; 32nd/64th note values render with matching
+  flags/rests), and MIDI pickup (Auto / Off / 0.5–2 beats). Changes persist and immediately
+  re-parse imported MIDI files. **Leading silence is trimmed once for
   the whole piece** so hands keep their relative timing; a detected pickup shortens measure 1
   (narrow anacrusis bar) so later barlines stay on the downbeats. Simultaneous notes become chord
   events; durations snap to representable (dotted) values; sharps-only spelling. The header shows
@@ -362,8 +367,8 @@ Both-hands playback.
 - **Hand split:** `.automatic` uses separate tracks/channels when there is more than one note
   stream — streams whose names contain right/left/treble/bass/RH/LH/upper/lower go to that hand,
   the rest are sorted by mean pitch (lower → left, higher → right). A single stream (or a stream
-  with no usable side info) splits by pitch at middle C (60). The sidebar “MIDI hands” picker overrides this with
-  `.pitch(48/60/72)`; the choice is persisted and re-parses imported MIDI files.
+  with no usable side info) splits by pitch at middle C (60). **Settings → Import → MIDI hands**
+  overrides this with `.pitch(48/60/72)`; the choice is persisted and re-parses imported MIDI files.
 - **Quantization & chords:** onsets and durations round to `MIDIImportOptions.grid` (default
   0.25 beats = sixteenth note); leading silence is trimmed **once for the whole piece** so both
   hands share the same time origin (a left hand entering half a beat after a right-hand pickup
